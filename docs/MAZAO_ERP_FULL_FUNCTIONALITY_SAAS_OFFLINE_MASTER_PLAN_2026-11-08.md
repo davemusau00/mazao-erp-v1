@@ -7,175 +7,60 @@
 **Code baseline:** `main` at `0de9799aef2486547ed54b3d3a78b0475b11c231`  
 **Status:** Implementation plan, not a statement that the planned features are currently built or live.
 
-## Owner-approved execution update — 9 November 2026
+## Delivery and release evidence — 11 December 2026
 
-This update records the selected delivery order and reconciles the plan against
-the fetched `origin/main` at `0de9799aef2486547ed54b3d3a78b0475b11c231`.
-It is a roadmap update, not implementation or release evidence.
+This update reconciles the roadmap with the repository at
+`23cc0001d3d14607b2427e61126133bdaa30b359`. The recovered
+[29 October hospitality specification](../MAZAO_ERP_P0-P4_MASTER_DEVELOPMENT_INSTRUCTION_2026-10-29.md)
+preserves the earlier acceptance and implementation instructions.
 
-The first delivery sequence is four separate, reviewed vertical-slice PRs:
-
-1. Credential-operation recovery refinements.
-2. Recovery navigation to the correct Manage, staff, assignment, configuration,
-   or account workspace.
-3. Product-import recovery/resume, preserving the original command ID and never
-   silently re-uploading or reapplying source data.
-4. Guest registration and check-in, after its API timeouts and arrival-browser
-   failure are resolved.
-5. Repair and merge restaurant/KDS PR #26 only after those prerequisites have
-   passed exact-head CI and review.
-
-Keep dirty worktrees intact and port only reviewed, unique changes onto current
-main. Do not rewrite applied SQL or stored checksums. Current main already owns
-`022_credential_operation_fencing.sql` and
-`029_product_import_queue_archive.sql`; migration 029 is not available for a
-new feature. Assign the next migration numbers from the actual main head, in PR
-merge order, after checking each slice's schema needs. If an earlier slice needs
-a migration, all later migration names must move forward together with their
-registration, upgrade fixtures and documentation.
-
-Backup automation remains deferred. Country/original Mazao at
-`country.mazaoyako.co.ke` and Mazao Yako at `mazaoyako.co.ke` remain separate
-tenants, databases, credentials, and release artifacts. Country uses the
-standard PWA artifact with same-origin `/api/v1`; Yako uses its separate
-API-targeted PWA. Refresh each live release/schema record before any rollout;
-this roadmap work does not authorize production activation. The proposed
-`get.mazaoyako.co.ke` marketing site and `admin.mazaoyako.co.ke` platform console
-remain separate applications and require DNS/routing verification before use.
-
-The following milestone table and execution notes are dated snapshots. The
-latest state is recorded in the 10 December update below.
-
-| Milestone | Current delivery state | Required evidence before advancing |
+| Milestone | Repository evidence | Next delivery gate |
 | --- | --- | --- |
-| M0–M1 | In progress: credential recovery PR #28, recovery navigation PR #29, and import resume PR #30 are merged. Guest-registration PR #31 is open for exact-head hosted PostgreSQL/browser CI. Its clean branch passes local typecheck/build and focused Chromium arrival/recovery checks, while local PostgreSQL-backed acceptance was unavailable. Public Country/Yako endpoints respond, but runtime SHAs and schema heads remain unverified because SSH to the user-confirmed host is unavailable from this workstation. | Each prerequisite is a separate exact-head green PR; Country/Yako identities and schemas recorded without mixing their data. |
-| M2 | Waiting on the prerequisite PRs; PR #26 is open and its lost-fire recovery browser gate remains unresolved. | Repaired exact-command recovery, migration upgrade/rerun, hosted CI, and review before merge; then the full two-station order-to-payment and physical-printer gates. |
-| M3 | Not started as an accepted delivery milestone. | Hotel, location/recipe, procurement and statement corrections each reconcile source records, stock and accounting. |
-| M4 | Eligible for an isolated ADR/spike after the M0 baseline; not a production control plane. | Two isolated tenants prove authenticated database routing, connection/job bounds, migrations, lifecycle and no cross-access. |
-| M5 | Explicitly gated on stable online settlement and enrolled-device policy; no offline financial authority is accepted yet. | The approved 100-sale/restart/replay/conflict suite with pending receipt visibility and no duplicate sale or lost cash. |
-| M6 | Not started. | Independent restore, security/privacy, accessibility/performance, fiscal-provider and controlled-release evidence signed before any GA claim. |
+| M0–M1 | Credential fencing and recovery (#28), recovery navigation (#29), import resume (#30) and private guest registration (#31) merged in that order. #32 adopted this roadmap. | Validate each resulting main SHA in hosted CI. Keep separate Country and Yako release records and authenticated staging acceptance. |
+| M2 | #26 merged after fixing lost fire-command recovery. Restaurant configuration, orders, fire, and KDS through READY are in main. Print queue #34 and print-width correction #35 are combined at `c6c09f4996d087850c29d8eef0a3f230a1668eda` for reconciliation. | Merge one tested print PR. Deliver served/void, settlement/split tender, and recipe/location in separate slices. Reconcile stock, payments, journals and receipts across a two-station order-to-payment test. |
+| M3 | Core room and stay workflows and private guest registration are present. Receiving and stock counts work online. | Complete folios, deposits, room changes, locations/recipes, packages, purchase orders, receiving/invoice matching, credits and linked corrections. |
+| M4 | The control plane, tenant database router, entitlements and provisioning are roadmap work. | Prove bounded pools, migrations, job context and isolation with two disposable tenants before building managed provisioning and billing. |
+| M5 | Command recovery and the PWA are present. Offline financial authority and device grants are planned. | Establish stable online settlement and device policy before accepting the bounded offline cash and 100-sale replay test. |
+| M6 | Commercial claims require release evidence. | Complete independent restore drills, eTIMS/provider evaluation, security/privacy, accessibility, measured performance and operator acceptance. |
 
-### Execution evidence update — 20 November 2026
+The [#26 hosted run](https://github.com/davemusau00/mazao-erp-v1/actions/runs/45016674680)
+validated the restaurant upgrade and browser recovery. Main keeps 029 for import
+archival, 030 for guest registration, and 031–033 for restaurant configuration,
+orders/fire, and KDS lifecycle. The [push-to-main workflow](https://github.com/davemusau00/mazao-erp-v1/actions/runs/45017993532)
+passed and published the API image and separate PWA builds. Any further migration
+uses the next available version and retains the bytes of published migrations.
 
-At the latest local remote refresh, `origin/main` was
-`b5fe1ba088d301a35cb9649bf17000266fa4c63c` (PR #30). PR #28 merged as
-`416ea95`; PR #29 merged as `84de6f3`; PR #30 merged as `b5fe1ba` after its
-exact-head hosted workflow succeeded. PR #30 has no API or migration delta.
+The [combined print candidate workflow](https://github.com/davemusau00/mazao-erp-v1/actions/runs/45168669467)
+passed through migration 034 and its checksum rerun, with 310 API, 216 primary
+browser, 240 browser-matrix and 29 real API/PostgreSQL browser cases. The owner
+reported a physical printer pass on 10 December. The model, cutter, paper-out,
+reconnect and duplicate-output results were not supplied. Browser tests exercise
+the layout and operator outcome; physical paper output is an operator result.
 
-Guest registration PR #31 is open at
-`0631640fe5a221c80b84a5ea28af86d39f103f7c`, based on the merged main head,
-with additive migration `030_guest_registration.sql`. Local
-`npm run typecheck`, `npm run build`, and all five focused Chromium browser
-cases passed. PostgreSQL-backed API and migration acceptance were skipped
-locally because no disposable PostgreSQL service or `TEST_DATABASE_URL` was
-available; exact-head hosted CI is pending. The earlier dirty guest worktree
-remains preserved. These source checks do not establish production deployment
-or live release state.
+Main is protected by the [Protect main ruleset](https://github.com/davemusau00/mazao-erp-v1/rules/29275840).
+It requires pull requests, both GitHub Actions checks on the latest base and
+resolved review threads. The sole maintainer can merge when those gates pass.
 
-PR #26 remains open at `5138f118253eb5ac2e70fd1416ef9bc59189154c`; its
-hosted TypeScript/build check is failed and its lost-fire recovery assertion is
-not accepted. Do not merge it until the recovery semantics and required checks
-pass after the four prerequisite slices. No production activation is claimed.
+### Separate deployment baselines
 
-### Public deployment probe — 21 November 2026
+The dated 23 November read-only inspection used the user-confirmed address
+`38.247.142.209`. Refresh the runtime identity and ledger independently before
+any rollout.
 
-Current main is `2a5da2d` (roadmap integration PR #32). Guest-registration PR
-#31 now has exact head `901f84a`; local typecheck/build and the combined
-guest-registration plus directory-history browser run pass. Its first hosted
-run completed PostgreSQL/API acceptance but failed the full browser run because
-the directory-history fixture did not stub the new registration-policy read.
-That fixture now returns the reviewed policy, and the new exact-head hosted run
-is pending. Do not merge until that run passes.
+| Deployment | Public routing | Observed release SHA | Compose project and database | Applied head |
+| --- | --- | --- | --- | --- |
+| Country / original Mazao | `country.mazaoyako.co.ke`, same-origin `/api/v1` | `6119ee2d2043afca38b764b5a0750dd9cf75908c` | `mazao` | 021 |
+| Mazao Yako | `mazaoyako.co.ke`, API at `api.mazaoyako.co.ke` | `0de9799aef2486547ed54b3d3a78b0475b11c231` | `mazaoyako` | 029 |
 
-Read-only HTTPS probes returned `200` for the Country application at
-`country.mazaoyako.co.ke`, its `/api/v1/health/ready` endpoint, the Yako
-application at `mazaoyako.co.ke`, and Yako's
-`api.mazaoyako.co.ke/api/v1/health/ready`. Both API bodies reported
-`{"status":"ready","database":"available"}`. Country's page referenced
-`/assets/index-iTu1ccv9.js`; Yako referenced `/assets/index-shlJi_f1.js`.
-This confirms that both public routes respond and serve different asset
-bundles. It does not identify a source SHA, migration head, tenant/database
-identity, or which bundle is newer. Country resolved to `38.247.142.209`, also
-the Yako API response IP; the Yako apex is proxied through Cloudflare. Keep the
-products and data stores separate until runtime identities are verified.
-
-The user confirmed `38.247.142.209` as the correct VPS IP. A direct read-only
-SSH attempt to `administrator@38.247.142.209` was aborted before host-key
-verification; an earlier `admin@38.247.142.209` attempt timed out. The legacy
-`mazao-live` alias still points to `93.127.131.55`, so it is not a valid route
-for the current deployment and must not be used for this baseline. No
-known-hosts entry or SSH configuration was changed. Therefore the Country/Yako
-release SHA and schema baselines remain open. Once SSH is reachable at the
-confirmed IP with a verifiable host key, read the active static symlinks, API
-image revision labels, and each database's applied migration ledger
-independently. The proposed `get.` and `admin.` DNS and routes were not checked
-by this probe.
-
-### Delivery and deployment update — 22 November 2026
-
-PR #31 (guest registration) merged as
-`8df8d67bff6e1020e94a09f2e7d8bfde62d64cec`. PR #26 (restaurant configuration,
-source orders/fire, and KDS ticket lifecycle) then merged as
-`23cc0001d3d14607b2427e61126133bdaa30b359` from exact head
-`01c3566b23ffdc24633e6c8c58826e7bd84afb1b`. Migration 030 remains guest
-registration; migrations 031–033 are the restaurant slices. The existing 029
-import-archive migration and earlier checksums were preserved. Exact-head hosted
-run `45016674680` passed PostgreSQL migrations and checksum rerun, API tests,
-typecheck/build, Chromium/Firefox desktop/mobile acceptance, real API/PostgreSQL
-browser integration, Yako PWA/configuration validation, and production-container
-readiness. Main-release artifact uploads were skipped for this PR. No live
-deployment or production database migration occurred.
-
-The owner reports that Country at `country.mazaoyako.co.ke` is behind the
-deployment at `mazaoyako.co.ke`. This is an owner-reported version comparison;
-the 21 November probes established different public bundles but could not
-identify either source SHA or schema head. Continue to treat Country and Yako as
-independent deployments, tenants, databases, and release artifacts. For Country,
-first capture its active PWA/API release and applied migration head, compare
-them with the intended release, and validate a rollback path. Do not copy Yako's
-database or assume that replacing Country's bundle alone is a safe upgrade.
-
-The correct VPS address is confirmed as `38.247.142.209`; the old `mazao-live`
-SSH alias still points elsewhere. The existing SSH attempt did not complete
-host-key verification, so production SHA/schema inspection remains open. Verify
-the host key through a trusted channel before attempting authenticated release
-inspection. Backup automation remains deferred. M2 is now in progress: the next
-planned code slice is a durable restaurant KOT/BOT print queue; physical printer
-acceptance is still outstanding.
-
-
-### Delivery and release evidence — 10 December 2026
-
-PRs #28, #29, #30, #31 and #26 landed in the selected order.
-Main is `23cc0001d3d14607b2427e61126133bdaa30b359` through migration 033.
-The [main release workflow](https://github.com/davemusau00/mazao-erp-v1/actions/runs/45017993532)
-passed and published the API image and both PWA builds. Branch protection
-requires its own approval and configuration before production release.
-
-The restaurant print queue (#34) and its page sizing correction (#35) are
-represented together at `c6c09f4996d087850c29d8eef0a3f230a1668eda`.
-The [hosted run](https://github.com/davemusau00/mazao-erp-v1/actions/runs/45168669467)
-passed the migration 034 upgrade and rerun, API and browser checks.
-The owner reported that the physical printer passed on 10 December.
-The printer model and individual hardware results were not supplied.
-Review the combined candidate for merge. Served and void flows, settlement,
-split tender, and recipe/location work remain separate M2 slices.
-
-The 23 November read-only VPS inspection on `38.247.142.209` observed
-Country at `country.mazaoyako.co.ke` on source `6119ee2d2043afca38b764b5a0750dd9cf75908c`
-through migration 021 and Yako at `mazaoyako.co.ke` on
-`0de9799aef2486547ed54b3d3a78b0475b11c231` through migration 029.
-Refresh the two release records before rollout. After accepting the changes in
-main and certifying its build, rehearse with separately restored encrypted
-backups. Upgrade Yako first. Defer Country until authenticated Yako
-acceptance and separate Country approval. Retain the separate tenant databases,
-keys, API routes and PWA builds. Backup automation remains deferred. The
-verified backup and isolated restore gates apply to the upgrade. The 10
-December checkpoints were independently decrypted and restored. The local
-candidate upgraded the restores from 029 and 021 to 034 with unchanged control
-totals. The final main artifact, authenticated business and recovery
-rehearsal, branch protection and cutover approval remain open.
-
+Both 10 December off-host checkpoints were independently decrypted and restored.
+The local print candidate upgraded those restores through 034 with unchanged
+business control totals. The final release still needs its own artifacts,
+fresh backups, isolated rehearsal, rollback evidence and cutover approval.
+Upgrade Yako first. Schedule Country only after authenticated Yako acceptance
+and separate approval. Keep tenant records, database volumes, credentials,
+identity keys and release artifacts separate. Backup automation remains deferred.
+`get.mazaoyako.co.ke` and `admin.mazaoyako.co.ke` are proposed application origins
+and require separate DNS and routing verification before release.
 
 ## 0. Executive decision
 
@@ -195,9 +80,6 @@ Do not equate a rendered screen, green unit test, merged PR, produced artifact o
 
 ## 1. Verified baseline and immediate blockers
 
-The baseline bullets below describe the 21 November review. Read the dated
-execution updates below for later merges and acceptance results.
-
 ### What already exists in current main
 
 - Sign-in, role-scoped sessions, staff management, outlet assignments and authenticated context changes.
@@ -207,17 +89,15 @@ execution updates below for later merges and acceptance results.
 - Weighted-average inventory, reviewed receiving, stock counts, stock movement history, shortfall sales/provisional cost reconciliation.
 - Customer AR balances/statements/repayments; suppliers, expense/full-delivery bills and partial recorded supplier payments.
 - Balanced journal, partial operating reports, accounting periods and incoming manual M-Pesa matching.
-- Core room/reservation/check-in/booked-night cash checkout and housekeeping state.
+- Core room/reservation/check-in/booked-night cash checkout and housekeeping state, including private guest registration.
+- Restaurant configuration, source orders and fire, and station-scoped KDS through READY.
 - Durable command idempotency, status recovery and a strong hosted CI suite.
 
 ### Not in main or not yet complete
 
-- Restaurant/KDS implementation is on open PR #26, not main; its lost-fire-acknowledgement browser gate and migration numbering need reconciliation with main's already-applied 029 import-archive migration.
-- Restaurant print/served/void/settlement and guest-room charge remain unfinished even on PR #26.
+- The print queue is under reconciliation. Restaurant served/void, settlement and guest-room charges remain separate development slices.
 - First-class locations/transfers, recipes/sealed-open, packages, purchase orders, partial invoice matching, split tenders, broader refunds, folios, complete finance statements, full hardware integration and real offline financial operations remain incomplete.
 - No independent SaaS billing/provisioning/support control plane or platform-admin console exists in this repository.
-- Live production SHA/schema for each deployment, off-host restoration and physical printer/terminal acceptance are not verified by this planning exercise.
-- Four old open PRs (#13–#16) are patch-equivalent to main and should be closed as superseded after evidence review. Main reports unprotected and no rulesets.
 
 ## 2. Product scope, editions and actors
 
@@ -503,7 +383,7 @@ The sequence below is a planning hypothesis for a focused small engineering team
 
 | Phase | Approx. elapsed | Primary deliverable | Exit gate |
 | --- | --- | --- | --- |
-| **M0: Baseline/release truth** | 1–2 weeks | Refresh Country/Yako release and schema evidence, reconcile worktrees/migrations and superseded PR inventory, record isolation/offline ADRs; preserve user-owned changes. Branch-protection changes and production activation are separate decisions. | Exact-main hosted CI and known per-deployment revisions/schema; no cross-contamination of Country/Yako data |
+| **M0: Baseline/release truth** | 1–2 weeks | Refresh Country/Yako release and schema evidence, reconcile worktrees/migrations and superseded PR inventory, record isolation/offline ADRs; preserve user-owned changes. Require pull requests and exact-head checks. Production activation needs separate approval. | Exact-main hosted CI and known per-deployment revisions/schema; no cross-contamination of Country/Yako data |
 | **M1: Core online reliability** | 2–4 weeks | Four separate PRs in order: credential recovery, recovery navigation, product-import resume, guest registration; resolve guest API timeouts and arrival-browser failure | Each exact-head PR passes recovery, role/tenant, migration, browser and business-effect gates before advancing; KDS pending recovery retains the original command until confirmation is durably recorded |
 | **M2: Restaurant/KDS to settlement** | 4–8 weeks | Repair and merge #26 after M1, then separate printer queue, served/void, settlement/split tender, and recipe/location slices | Two-station complete paid order/stock/accounting/receipt reconciliation plus physical printer pass |
 | **M3: Hotel + inventory/procurement** | 5–9 weeks | Folios/deposits/checkout; locations/packages/recipes; PO/partial receipt and credits | Hospitality shift and procurement/valuation close reconciled |
@@ -604,19 +484,20 @@ Minimum sustained engineering capacity: one backend/domain owner, one frontend/P
 
 Avoid quoting SaaS prices, hardware SLA, uptime or KRA certification until the relevant commercial/vendor and technical checks are complete.
 
-## 14. Next 14 days — concrete kickoff checklist
+## 14. Next delivery steps
 
-**Days 1–3:** refresh the independent Country (`country.mazaoyako.co.ke`) and Yako (`mazaoyako.co.ke`) SHA/schema/image/PWA records; inventory worktrees, migration state, open PRs and existing CI. Keep backup automation deferred and do not change branch-protection rules without separate authorization. Record tenant-isolation and offline-authority ADRs.
-
-**Days 4–6:** complete the four selected credential, navigation, import-resume and guest-registration PRs separately, based on current main. Preserve migrations 022 and 029 and assign any new migration numbers only after confirming main and the earlier PR order. Resolve the guest timeout/arrival browser failures before creating its PR.
-
-**Days 7–10:** create a fresh integration branch from the new main after prerequisites. Reproduce and repair `restaurant.order.fire` lost-ack recovery without discarding unknown command evidence; reconcile KDS migrations, run focused tests and hosted CI, then merge #26 only when its exact head is green. Start the separate P03 KOT/BOT print-job slice and define the physical-printer acceptance profile.
-
-**Days 7–12 in parallel if capacity after M0:** prototype the SaaS control-plane registry and authenticated tenant-database resolver in isolated disposable staging; run the two-tenant cross-access test; design platform-admin sitemap and provisioning state machine. Do not mutate Country or Yako production to exercise staging.
-
-**Days 11–14:** run a restaurant/table-to-kitchen demonstration in isolated staging, record the exact candidate revision and remaining KOT/settlement blockers; approve P03/P04/P05 acceptance contracts; publish a reviewed milestone schedule and the first tenant/operator training content.
-
-**Do not** merge a red PR, reuse the KDS 029 migration name on current main, expose speculative offline paid controls, provision real tenants by direct database script without the reviewed orchestrator, or mutate the existing production stack merely to exercise staging.
+1. Preserve existing worktree and branch evidence, protect main with pull
+   requests and required CI, and reconcile the historical PR inventory.
+2. Integrate the durable KOT/BOT queue with the 80 mm print correction. Verify
+   state recovery, station scope, migration upgrades and operator outcomes.
+3. Recover served/void and waiter handoff independently. Validate the workflow
+   from the saved source order through physical ticket handling before adding
+   settlement, split tender or recipe consumption.
+4. Prepare the non-destructive release tooling in its own PR. Keep both
+   deployments independent and rehearse the exact release artifacts before
+   requesting any cutover.
+5. In parallel as capacity allows after M0, record the tenant-isolation ADR and
+   prove authenticated database routing with two isolated disposable tenants.
 
 ## 15. Decisions to finalize before detailed build
 
@@ -657,37 +538,4 @@ Avoid quoting SaaS prices, hardware SLA, uptime or KRA certification until the r
 
 ---
 
-**Planning recommendation:** Begin with M0 governance/release truth and P02 restaurant CI reconciliation. Fund the platform-admin control-plane foundation in parallel with hospitality completion, but defer release of financial offline mode until exact-source online money/stock/device invariants pass. Prioritize **verified business outcomes and recoverability** over the number of module screens.
-
-## Supplemental live deployment identity update - 23 November 2026
-
-This later read-only inspection supersedes the unresolved live-SHA/schema statements in the earlier 21 and 22 November probes. The user confirmed the VPS address `38.247.142.209`. SSH inspection succeeded in strict mode against the already-trusted host key; no SSH configuration or host key was changed.
-
-| Deployment | Public routing and active PWA release | API runtime | Database and applied schema |
-| --- | --- | --- | --- |
-| **Country / original Mazao** | `country.mazaoyako.co.ke`, same-origin `/api/v1`; static root `/var/www/mazao/current` -> `/var/www/mazao/releases/6119ee2d2043afca38b764b5a0750dd9cf75908c`; source SHA `6119ee2d2043afca38b764b5a0750dd9cf75908c`; DNS A `38.247.142.209`. | `ghcr.io/davemusau00/mazao-erp-v1/api:6119ee2d2043afca38b764b5a0750dd9cf75908c`; running image digest `sha256:05a994bef04ba72c456b037e341954698ea3e23edda12fd678938f81806aba02`. | Database `mazao`, role `mazao_app`; 21 applied migrations; head `021_confirmed_stock_exception_sales`. Migration 021 raw Git blob hash matches ledger checksum `279280364dcd8f57572dcf19513e6ed655de4a4e81ea662fb7df5e86b979615c`. |
-| **Yako** | `mazaoyako.co.ke`, API `api.mazaoyako.co.ke`; static root `/var/www/mazaoyako/current` -> `/var/www/mazaoyako/releases/0de9799aef2486547ed54b3d3a78b0475b11c231`; source SHA `0de9799aef2486547ed54b3d3a78b0475b11c231`; API DNS A `38.247.142.209`, apex Cloudflare-proxied. | `ghcr.io/davemusau00/mazao-erp-v1/api:0de9799aef2486547ed54b3d3a78b0475b11c231`; running image digest `sha256:f9f2ebf6d856d1003657f0ee1879b96a1d28faa739e7c8b2053cc10f1ec9b362`. | Database `mazaoyako`, role `mazaoyako_app`; 29 applied migrations; head `029_product_import_queue_archive`. Migration 029 raw Git blob hash matches ledger checksum `e0217ed5ea600cd3a14d2639ac6eaff65b26bb3a8bd0a068350edb481c501ea4`. |
-
-The Country PWA artifact for source SHA `6119ee2d2043afca38b764b5a0750dd9cf75908c` has digest `sha256:d9b6ec7981b8abb8ee3853253c216ded0e4306a09de18d2ae55edf25c58605db`; all 20 artifact files exactly match its active static release. The Yako-targeted PWA artifact for source SHA `0de9799aef2486547ed54b3d3a78b0475b11c231` has digest `sha256:0bf9097a947a1c67231fc8d9fd97de3c029b3fa2a1c2c33b0940573c523cc70d`; all 24 files exactly match its active static release.
-
-Country is 24 commits behind Yako; Yako is 6 commits behind `origin/main` at `23cc0001d3d14607b2427e61126133bdaa30b359`; Country is 30 commits behind main. Country schema 021 and Yako schema 029 both trail current main, which includes migrations 030-033. PR #34's proposed migration 034 is not deployed. The deployments use separate tenants and databases; retain that separation and plan each activation and rollback independently. No production activation or database mutation occurred during this inspection.
-
-On 23 November, Country and Yako public roots and API readiness endpoints returned HTTP 200; readiness proves service/database availability only. `get.mazaoyako.co.ke` returned HTTP 200. `admin.mazaoyako.co.ke` still does not resolve. No DNS or routing changes were made. The successful current-main CI run published artifacts, but Country and Yako remain on the older SHAs above.
-
-
-Read-only backup inventory later on 22 November found separate live data volumes and six Country dumps in `/srv/mazao/backups`, dated 17–20 October. The newest, `backup-316e05b732a24a7c8570eacc35587950.dump` (6,512,991 bytes; SHA256 `5409d6fc1fffbd02a73af097007bbcb5c1db9b6dbbc33086c69f44b6fa4a2cc5`), restored into a temporary no-network PostgreSQL 16 container with 54 tables and 20 recorded migrations through `020_account_display_catalog`; the container was removed. The dump is on the same VPS root filesystem and predates Country live schema 021, so this proves only that old archive can be restored. No Yako dump was found under the searched `/srv`, `/var/backups`, `/opt`, `/mnt` and `/home/administrator` paths. No PostgreSQL backup job was found in the searched cron/systemd locations. Current off-host backup proof and Yako restore remain unverified; backup automation remains deferred. Neither live database changed.
-
-## Execution status reconciliation - 23 November 2026
-
-The milestone table and execution notes above are historical snapshots. This dated reconciliation records current branch and release evidence; the roadmap remains a plan and does not claim that planned capabilities are live.
-
-| Milestone | Current evidence | Remaining release work |
-| --- | --- | --- |
-| **M0-M1: release truth and online reliability** | PRs #28-#31 and the PR #26 KDS foundation are merged. PR #32 adopted this roadmap. Current main is `23cc0001d3d14607b2427e61126133bdaa30b359`; exact-main hosted run `45017993532` passed. Country and Yako live release/schema identities are now recorded above. | Rehearse an independent Country catch-up and authenticated workflow acceptance. Keep Country and Yako data, release artifacts, rollout and rollback separate. |
-| **M2: restaurant lifecycle** | PR #26 is merged. PR #34 remains Draft at `520deb334411c56c3086ada20d82ffaf7905f98a`; its exact-head hosted CI passed. The valid page-size correction is Draft PR #35, stacked directly on #34 at `9283bd35e1218c624f6bc4c244174e3dc0586dc8`. Exact-head hosted run `45160206478` passed: 310 API tests with zero skips, fresh migration/checksum rerun, populated 029-to-034 upgrade and rerun, browser suites (216 and 240 cases), and 29 real API/PostgreSQL browser cases. Migration 034 blob is unchanged. | Physical printer/cutter/paper acceptance remains. Then deliver served/void, settlement/split-tender and recipe/location effects as separate slices. |
-| **M3: hotel, inventory and procurement** | Guest registration PR #31 is merged. Exact-main hosted run `45017993532` passed its Chromium/Firefox desktop/mobile suite (232 cases) and real API/PostgreSQL browser suite (29 cases); guest arrival passed at 1024x600 and 390x844. | Deposits/folios, room moves/extensions/checkout, location/recipe stock, procurement, invoice matching, supplier credits and linked statement corrections remain delivery work. Authenticated Country/Yako guest workflows still need live acceptance. |
-| **M4: managed SaaS** | An isolated ADR/spike is eligible after M0. A source search found no tenant-database router, SaaS control plane, platform entitlements or offline-grant implementation in current-main `apps/api/src` and `src`. | Keep platform identity/billing separate from tenant ledgers. Prove authenticated database routing, bounded pools/jobs, migrations and lifecycle isolation with two tenants before provisioning and billing. |
-| **M5: bounded offline POS** | No offline financial authority is accepted. | Start only after online settlement and device policy are stable; deliver cash-only grants, durable local receipts, idempotent replay, visible sync and the specified 100-sale conflict/restart acceptance. |
-| **M6: commercial readiness** | Not reached. The old Country archive restore is limited evidence; off-host current backup and Yako restore proof remain absent. | Complete independent restore drills, security/privacy, accessibility/performance, fiscal-provider evaluation, support/training and controlled release evidence before any GA claim. |
-
-The user-confirmed VPS address is `38.247.142.209`. Country is 24 commits behind Yako; Yako is 6 commits behind current main, and Country is 30 behind. Country remains at schema 021 and Yako at schema 029 while main contains schema 033. Release Country by its own rehearsed, rollback-ready path; do not point it at Yako's release or database. Backup automation remains deferred.
+**Planning recommendation:** Build on the merged P02 restaurant foundation and complete M0 governance and separate release evidence. Fund the platform-admin control-plane foundation in parallel with hospitality completion, but defer release of financial offline mode until exact-source online money/stock/device invariants pass. Prioritize **verified business outcomes and recoverability** over the number of module screens.

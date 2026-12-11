@@ -50,7 +50,10 @@ The v1 UI service contracts are in `src/types/ui.ts`; the current HTTP adapter i
 
 ## Deployment pilot
 
-The isolated VPS target is `93.127.131.55`, with `https://mazao.davemusau.co.ke` serving the PWA and its same-origin `/api/v1` API. See [the deployment guide](docs/13-INFRA-DEPLOYMENT.md) for the verified shared-host inventory, CI release artifacts, protected services and rollback procedure, and [the backup runbook](infra/BACKUP-RUNBOOK.md) for off-host recovery checkpoints. Deployment health does not expand the server-connected module coverage listed above.
+Country at `country.mazaoyako.co.ke` uses the same-origin API. Mazao Yako at
+`mazaoyako.co.ke` uses `api.mazaoyako.co.ke`. See the
+[independent release baselines](docs/MAZAO_ERP_FULL_FUNCTIONALITY_SAAS_OFFLINE_MASTER_PLAN_2026-11-08.md#separate-deployment-baselines)
+and [backup runbook](infra/BACKUP-RUNBOOK.md) before preparing a release.
 
 All builds require server sign-in. There is no preview flag or automatic fallback. Settings contracts and acceptance are documented in [Business configuration integration](docs/28-BUSINESS-CONFIGURATION-INTEGRATION.md). [The deployment evidence](docs/25-PILOT-DEPLOYMENT-2026-10-14.md) records release identities and recovery checks.
 
