@@ -96,6 +96,65 @@ def read_uncompressed_layer(layer_file, migrations):
     return "sha256:" + reader.digest.hexdigest()
 
 
+def oci_image_ids(member_file, image, config_id, expected_tag):
+    """Bind Docker's possible OCI image IDs to the verified classic manifest."""
+    ids = [config_id]
+    try:
+        index_file = member_file("index.json")
+    except KeyError:
+        return ids
+    with index_file:
+        index = json.load(index_file)
+    descriptors = index["manifests"]
+    tagged = [
+        entry for entry in descriptors
+        if entry.get("annotations", {}).get("io.containerd.image.name") == expected_tag
+    ]
+    if not tagged and len(descriptors) == 1 and not descriptors[0].get("annotations", {}).get("io.containerd.image.name"):
+        tagged = descriptors
+    if len(tagged) != 1:
+        raise ValueError("OCI archive must identify a single descriptor for the API release tag.")
+
+    def read_descriptor(descriptor):
+        algorithm, sep, digest = descriptor["digest"].partition(":")
+        if algorithm != "sha256" or not sep or not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise ValueError("Invalid OCI descriptor digest.")
+        with member_file(f"blobs/sha256/{digest}") as source:
+            data = source.read()
+        if len(data) != descriptor["size"] or hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError("OCI descriptor does not match its archived bytes.")
+        return json.loads(data)
+
+    descriptor = tagged[0]
+    manifest = read_descriptor(descriptor)
+    ids.append(descriptor["digest"])
+    if "manifests" in manifest:
+        platforms = manifest["manifests"]
+        amd64 = [entry for entry in platforms if entry.get("platform", {}).get("os") == "linux"
+                 and entry["platform"].get("architecture") == "amd64"]
+        if len(amd64) != 1:
+            raise ValueError("OCI index must identify a single linux/amd64 image.")
+        for entry in platforms:
+            if entry is amd64[0]:
+                continue
+            if entry.get("platform") != {"architecture": "unknown", "os": "unknown"} or (
+                entry.get("annotations", {}).get("vnd.docker.reference.type") != "attestation-manifest"
+                or entry["annotations"].get("vnd.docker.reference.digest") != amd64[0]["digest"]
+            ):
+                raise ValueError("OCI index lists an unexpected image alongside the release image.")
+            read_descriptor(entry)
+        descriptor = amd64[0]
+        manifest = read_descriptor(descriptor)
+        ids.append(descriptor["digest"])
+
+    expected_names = ["blobs/" + config_id.replace(":", "/")]
+    expected_names.extend("blobs/" + layer["digest"].replace(":", "/") for layer in manifest["layers"])
+    if (manifest["config"]["digest"] != config_id or
+        expected_names != [image["Config"], *image["Layers"]]):
+        raise ValueError("OCI image config or layers differ from the verified Docker manifest.")
+    return list(dict.fromkeys(ids))
+
+
 def api_identity(archive, expected):
     entries = {}
     for entry in archive.getmembers():
@@ -109,7 +168,7 @@ def api_identity(archive, expected):
     def member_file(name):
         path = relative_path(name)
         if path not in entries:
-            raise ValueError("Docker manifest refers to a missing regular archive member.")
+            raise KeyError(name)
         return archive.extractfile(entries[path])
 
     with member_file("manifest.json") as manifest_file:
@@ -151,7 +210,9 @@ def api_identity(archive, expected):
         changed = sorted(version for version in expected.keys() & migrations.keys()
                          if expected[version] != migrations[version])
         raise ValueError(f"Packaged migrations differ from Git: missing={missing}, extra={extra}, changed={changed}.")
-    return "sha256:" + hashlib.sha256(config_bytes).hexdigest(), diff_ids
+    config_id = "sha256:" + hashlib.sha256(config_bytes).hexdigest()
+    ids = oci_image_ids(member_file, image, config_id, expected_tag)
+    return ids, diff_ids
 
 
 def archive_digest(path):
@@ -175,11 +236,11 @@ with zipfile.ZipFile(api_zip) as package:
 
 if deployment == "Yako":
     with tarfile.open(api_path, "r:") as archive:
-        image_id, diff_ids = api_identity(archive, expected)
+        image_ids, diff_ids = api_identity(archive, expected)
 else:
     with zipfile.ZipFile(api_zip) as package, package.open("mazao-api-image.tar") as image:
         with tarfile.open(fileobj=image, mode="r:") as archive:
-            image_id, diff_ids = api_identity(archive, expected)
+            image_ids, diff_ids = api_identity(archive, expected)
 
 files = {}
 with tarfile.open(pwa_path, "r:gz") as archive:
@@ -214,7 +275,7 @@ tree = hashlib.sha256()
 for path, digest in sorted(files.items()):
     tree.update(path + b"\t" + digest.encode("ascii") + b"\n")
 print(json.dumps({
-    "apiImageId": image_id,
+    "apiImageIds": image_ids,
     "apiRootFsDiffIds": diff_ids,
     "pwaIndexSha256": files[b"index.html"],
     "pwaTreeSha256": tree.hexdigest(),

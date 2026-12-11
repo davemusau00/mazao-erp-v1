@@ -168,7 +168,7 @@ if ($Action -eq 'Prepare') {
         hostedArtifacts = $hostedArtifacts
         apiSha256 = Get-Sha256 $apiPackage
         pwaSha256 = Get-Sha256 $pwaPackage
-        apiImageId = $packageMetadata.apiImageId
+        apiImageIds = @($packageMetadata.apiImageIds)
         apiRootFsDiffIds = @($packageMetadata.apiRootFsDiffIds)
         pwaIndexSha256 = $packageMetadata.pwaIndexSha256
         pwaTreeSha256 = $packageMetadata.pwaTreeSha256
@@ -220,10 +220,14 @@ if ((Get-Sha256 $apiPackage) -cne $prepared.apiSha256 -or (Get-Sha256 $pwaPackag
 }
 
 $packageMetadata = Get-PackageMetadata $apiPackage $pwaPackage $expectedLedger
-foreach ($key in @('apiImageId','pwaIndexSha256','pwaTreeSha256')) {
+foreach ($key in @('pwaIndexSha256','pwaTreeSha256')) {
     if ((Get-MazaoField $packageMetadata $key) -cne (Get-MazaoField $prepared $key)) {
         throw "Package content differs from preparation metadata for $key."
     }
+}
+
+if ((@($packageMetadata.apiImageIds) -join ',') -cne (@($prepared.apiImageIds) -join ',')) {
+    throw 'Package image IDs differ from the preparation metadata.'
 }
 
 if ((@($packageMetadata.apiRootFsDiffIds) -join ',') -cne (@($prepared.apiRootFsDiffIds) -join ',')) {
@@ -262,6 +266,7 @@ $payload = @{
     expectedEnvironmentSha256 = $finalBaseline.host.environmentSha256
     expectedDatabaseLedger = @($finalBaseline.database.migrationLedger)
     expectedApiRootFsDiffIds = @($prepared.apiRootFsDiffIds)
+    expectedApiImageIds = @($prepared.apiImageIds)
     recoveryMode = (Get-MazaoField $evidence.rehearsals $Deployment).recoveryMode
 }
 $fresh = Get-LiveBaseline

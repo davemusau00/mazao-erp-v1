@@ -35,6 +35,8 @@ test "$(sudo -n docker image inspect "$image" --format '{{index .Config.Labels "
 verified_image_id=$(sudo -n docker image inspect "$image" --format '{{.Id}}')
 [[ $verified_image_id =~ ^sha256:[a-f0-9]{64}$ ]]
 if [[ ${MAZAO_UPGRADE_ONLY:-0} == 1 ]]; then
+  expected_images=" ${MAZAO_EXPECTED_API_IMAGES:?candidate API image IDs required} "
+  [[ $expected_images == *" $verified_image_id "* ]]
   test "$(sudo -n docker image inspect "$verified_image_id" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$release"
   test "$(sudo -n docker image inspect "$verified_image_id" --format '{{json .RootFS.Layers}}')" = "${MAZAO_EXPECTED_API_ROOTFS:?candidate API root filesystem required}"
   test "$(sudo -n docker image inspect "$verified_image_id" --format '{{.Os}}/{{.Architecture}}')" = linux/amd64

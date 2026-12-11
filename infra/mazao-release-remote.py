@@ -24,6 +24,11 @@ if not isinstance(layers, list) or not layers or any(
     not isinstance(layer, str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", layer) for layer in layers
 ):
     raise SystemExit("Invalid expected API root filesystem digests.")
+image_ids = args["expectedApiImageIds"]
+if not isinstance(image_ids, list) or not image_ids or any(
+    not isinstance(image_id, str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", image_id) for image_id in image_ids
+):
+    raise SystemExit("Invalid expected API image IDs.")
 sha, nonce = args["commitSha"], args["stagingNonce"]
 previous_image_id = args["expectedPreviousApiImageId"]
 if not re.fullmatch(r"sha256:[a-f0-9]{64}", previous_image_id):
@@ -208,6 +213,7 @@ else:
         env = {**os.environ, "MAZAO_UPGRADE_ONLY": "1",
                "MAZAO_EXPECTED_DB_CONTAINER": args["expectedDatabaseContainer"],
                "MAZAO_EXPECTED_PREVIOUS_API_IMAGE": previous_image_id,
+               "MAZAO_EXPECTED_API_IMAGES": " ".join(image_ids),
                "MAZAO_EXPECTED_API_ROOTFS": json.dumps(layers, separators=(",", ":")),
                "MAZAO_UPGRADE_RECOVERY_MODE": args["recoveryMode"]}
         result = subprocess.run(["bash", str(script), sha, args["apiSha256"], args["pwaSha256"]], cwd=root, env=env, pass_fds=(lock.fileno(),))

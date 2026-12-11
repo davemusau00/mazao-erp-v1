@@ -15,7 +15,7 @@ The snapshot contains API and PWA hashes, database cluster and volume identity, 
 
 ## Prepare
 
-Use a candidate at the tip of protected main and the successful push workflow for that exact SHA. The CLI verifies all three artifact records with GitHub, downloads the shared API and selected PWA archives by ID, checks their published digests, and packages them for the activation scripts. It compares the embedded migrations and ordered layer digests with the Git and image manifests. Activation verifies the published ZIP digests again and compares the packaged contents with those ZIPs. Both migration runs and the application restart use the verified local image ID with image pulls disabled. Keep `prepared.json` and all archives in the preparation directory.
+Use a candidate at the tip of protected main and the successful push workflow for that exact SHA. The CLI verifies all three artifact records with GitHub, downloads the shared API and selected PWA archives by ID, checks their published digests, and packages them for the activation scripts. It compares the embedded migrations and ordered layer digests with the Git and image manifests. Activation compares the packaged contents with the certified ZIPs again. It also matches the loaded image ID against the certified archive's Docker and OCI IDs. Both migration runs and the application restart use the verified local image ID with image pulls disabled. Keep `prepared.json` and all archives in the preparation directory.
 
 ~~~powershell
 .\infra\Invoke-MazaoRelease.ps1 Prepare -Deployment Yako -CommitSha $sha -RunId $runId -EvidencePath C:\release-evidence\release.json -OutputPath C:\release-evidence\yako-prepared

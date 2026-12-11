@@ -35,6 +35,34 @@ def make_tar(files, mode="w"):
     return output.getvalue()
 
 
+def oci_archive(legacy_image, wrong_config=False):
+    with tarfile.open(fileobj=BytesIO(legacy_image)) as archive:
+        manifest = json.load(archive.extractfile("manifest.json"))
+        config = archive.extractfile("config.json").read()
+        layer = archive.extractfile("layer.tar").read()
+    blobs = {}
+
+    def put(raw):
+        digest = sha256(raw)
+        path = f"blobs/sha256/{digest}"
+        blobs[path] = raw
+        return path, {"size": len(raw), "digest": "sha256:" + digest}
+
+    config_path, config_descriptor = put(config)
+    layer_path, layer_descriptor = put(layer)
+    manifest[0]["Config"] = config_path
+    manifest[0]["Layers"] = [layer_path]
+    if wrong_config:
+        _, config_descriptor = put(config + b"\n")
+    _, image_descriptor = put(json.dumps({"config": config_descriptor, "layers": [layer_descriptor]}).encode())
+    image_descriptor["platform"] = {"os": "linux", "architecture": "amd64"}
+    _, index_descriptor = put(json.dumps({"manifests": [image_descriptor]}).encode())
+    index_descriptor["annotations"] = {"io.containerd.image.name": manifest[0]["RepoTags"][0]}
+    outer = {"manifests": [index_descriptor]}
+    blobs.update({"index.json": json.dumps(outer).encode(), "manifest.json": json.dumps(manifest).encode()})
+    return make_tar(blobs), [config_descriptor["digest"], index_descriptor["digest"], image_descriptor["digest"]]
+
+
 class ReleaseArtifactTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -101,6 +129,29 @@ class ReleaseArtifactTests(unittest.TestCase):
                 metadata = json.loads(result.stdout)
                 self.assertEqual(metadata["pwaIndexSha256"], sha256(PWA["index.html"]))
                 self.assertEqual(len(metadata["apiRootFsDiffIds"]), 1)
+                self.assertEqual(len(metadata["apiImageIds"]), 1)
+
+    def test_oci_index_and_manifest_digests_bind_the_same_config_and_layers(self):
+        image, expected_ids = oci_archive(self.image)
+        with zipfile.ZipFile(self.api_zip, "w") as archive:
+            archive.writestr("mazao-api-image.tar", image)
+        self.api_digest = zip_digest(self.api_zip)
+        result, api, pwa = self.package("Yako")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.verify_package("Yako", api, pwa)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["apiImageIds"], expected_ids)
+
+    def test_oci_config_must_match_the_verified_classic_config(self):
+        image, _ = oci_archive(self.image, wrong_config=True)
+        with zipfile.ZipFile(self.api_zip, "w") as archive:
+            archive.writestr("mazao-api-image.tar", image)
+        self.api_digest = zip_digest(self.api_zip)
+        result, api, pwa = self.package("Country")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.verify_package("Country", api, pwa)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("OCI image config or layers differ", result.stderr)
 
     def test_downloaded_zip_must_match_hosted_digest(self):
         result, api, pwa = self.package("Yako", "sha256:" + "0" * 64)
