@@ -123,6 +123,8 @@ exec psql -X -qAt -F '|' -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB
     candidate_api = config["services"]["api"]
     current_db = config["services"]["db"]
     environment = candidate_api["environment"]
+    if environment.get("MIGRATION_TARGET"):
+        raise RuntimeError("The candidate API environment would stop before the end of the migration ledger.")
     db_environment = current_db["environment"]
     live_db_env = dict(item.split("=", 1) for item in db["Config"]["Env"] if "=" in item)
     live_api_env = dict(item.split("=", 1) for item in api["Config"]["Env"] if "=" in item)
