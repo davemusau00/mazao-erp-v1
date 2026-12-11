@@ -14,4 +14,6 @@ export const RESTAURANT_CONTRACTS: Record<string,{payload:ContractSchema;output:
 };
 
 export const RESTAURANT_LIMITS = {sections:100,tables:500,stations:100,menuRoutes:2000} as const;
-export const RESTAURANT_AVAILABILITY = {ordering:true,fire:true,kds:false,printing:false,roomCharge:false,recipeConsumption:false} as const;
+// Legacy full-KDS flag. Older PWAs reject the configuration response if it is true.
+// Station preparation and handoff have their own route, role and setup guards.
+export const RESTAURANT_AVAILABILITY = {ordering:true,fire:true,kds:false,printing:true,roomCharge:false,recipeConsumption:false} as const;
