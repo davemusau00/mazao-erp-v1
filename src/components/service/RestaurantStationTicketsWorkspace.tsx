@@ -9,7 +9,7 @@ import { WorkspaceHeading } from '../common/WorkspacePrimitives';
 import { RestaurantTicketCards } from './RestaurantTicketCards';
 import { RestaurantPrintQueue } from './RestaurantPrintQueue';
 
-const nextStatus:Record<RestaurantTicketState,Exclude<RestaurantTicketState,'NEW'>|null>={NEW:'ACKNOWLEDGED',ACKNOWLEDGED:'PREPARING',PREPARING:'READY',READY:null};
+const nextStatus:Partial<Record<RestaurantTicketState,'ACKNOWLEDGED'|'PREPARING'|'READY'>>={NEW:'ACKNOWLEDGED',ACKNOWLEDGED:'PREPARING',PREPARING:'READY'};
 const ticketCommands=['restaurant.ticket.advance'] as const;
 
 export function RestaurantStationTicketsWorkspace(){

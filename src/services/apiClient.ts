@@ -209,7 +209,12 @@ function restaurantTicket(value:unknown):boolean {
   if(!isRecord(value)||!restaurantId(value.id)||!restaurantId(value.orderId)||!restaurantId(value.batchId)||!restaurantInteger(value.fireRevision,1)
     ||!['NEW','ADD_ON'].includes(String(value.type))||!restaurantId(value.stationId)||typeof value.stationName!=='string'
     ||!['KITCHEN','BAR','EXPO'].includes(String(value.stationKind))||typeof value.createdAt!=='string'||typeof value.documentHash!=='string'||!/^[a-f0-9]{64}$/.test(value.documentHash)
-    ||!['NEW','ACKNOWLEDGED','PREPARING','READY'].includes(String(value.status))||!restaurantInteger(value.stateVersion,1)||typeof value.stateChangedAt!=='string'||typeof value.stateActorName!=='string'||!isRecord(value.snapshot))return false;
+    ||!['NEW','ACKNOWLEDGED','PREPARING','READY','SERVED','VOID_REQUESTED','VOIDED'].includes(String(value.status))
+    ||!restaurantInteger(value.stateVersion,1)||typeof value.stateChangedAt!=='string'||typeof value.stateActorName!=='string'||!isRecord(value.snapshot))return false;
+  if(value.status==='VOID_REQUESTED'||value.status==='VOIDED') {
+    if(typeof value.stateReason!=='string'||!value.stateReason.trim()
+      ||typeof value.voidRequestReason!=='string'||!value.voidRequestReason.trim())return false;
+  }
   const s=value.snapshot;
   return s.schemaVersion===1&&s.ticketId===value.id&&s.orderId===value.orderId&&s.batchId===value.batchId&&s.fireRevision===value.fireRevision&&s.type===value.type
     &&(value.type==='NEW'?value.fireRevision===1:Number(value.fireRevision)>1)
@@ -239,7 +244,7 @@ function restaurantPrintJob(value:unknown):value is RestaurantPrintJob {
     :value.outcomeByName===null&&value.outcomeAt===null&&value.failureReason===null;
   return claimIsValid&&outcomeIsValid&&restaurantTicket({id:snapshot.ticketId,orderId:snapshot.orderId,batchId:snapshot.batchId,fireRevision:snapshot.fireRevision,type:snapshot.type,
     stationId:isRecord(snapshot.station)?snapshot.station.id:undefined,stationName:isRecord(snapshot.station)?snapshot.station.name:undefined,stationKind:isRecord(snapshot.station)?snapshot.station.kind:undefined,
-    createdAt:snapshot.firedAt,documentHash:value.documentHash,status:'NEW',stateVersion:1,stateChangedAt:snapshot.firedAt,stateActorName:isRecord(snapshot.firedBy)?snapshot.firedBy.name:'',snapshot})
+    createdAt:snapshot.firedAt,documentHash:value.documentHash,status:'NEW',stateVersion:1,stateChangedAt:snapshot.firedAt,stateActorName:isRecord(snapshot.firedBy)?snapshot.firedBy.name:'',stateReason:'',voidRequestReason:'',snapshot})
     &&snapshot.ticketId===value.ticketId&&snapshot.orderId===value.orderId&&isRecord(snapshot.station)&&snapshot.station.id===value.stationId;
 }
 function isTerminalCredentialOutcome(result:unknown,operation:SecretOperationRecovery):boolean{

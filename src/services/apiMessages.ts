@@ -36,6 +36,8 @@ const messages: Record<string, string> = {
   RESTAURANT_MENU_UNAVAILABLE: 'This item or its preparation stations are unavailable. Review the menu setup before adding or firing it.',
   RESTAURANT_NO_UNFIRED_LINES: 'Save at least one unfired draft line before creating station tickets.',
   RESTAURANT_TICKET_TRANSITION_INVALID: 'Refresh this kitchen ticket and use its next available preparation action.',
+  RESTAURANT_TICKET_HANDOFF_INVALID: 'Only a ready ticket can be confirmed as served. Refresh the waiter ticket before continuing.',
+  RESTAURANT_TICKET_VOID_INVALID: 'Refresh this ticket and review its current void status before continuing.',
   RESTAURANT_PRINT_JOB_CLAIMED: 'Another station session has this ticket temporarily. Wait for its short lease to expire or ask that operator to finish it.',
   RESTAURANT_PRINT_JOB_CLOSED: 'This print attempt is complete. Create a clearly marked copy if the ticket needs printing again.',
   RESTAURANT_PRINT_CLAIM_INVALID: 'This print attempt no longer belongs to the active claim. Refresh the station queue before continuing.',
@@ -131,6 +133,13 @@ export function isTerminalOutcome(result: unknown, commandId: string, commandTyp
     const next:Record<string,string>={NEW:'ACKNOWLEDGED',ACKNOWLEDGED:'PREPARING',PREPARING:'READY'};
     return typeof ticketId==='string'&&value.ticketId===ticketId&&version('version')&&typeof originalVersion==='number'&&Number.isSafeInteger(originalVersion)
       &&value.version===originalVersion+1&&value.status===next[String(commandPayload?.fromStatus)]&&value.status===commandPayload?.toStatus
+      &&typeof value.changedAt==='string'&&!Number.isNaN(Date.parse(value.changedAt));
+  }
+  if(commandType==='restaurant.ticket.serve'||commandType==='restaurant.ticket.void.request'||commandType==='restaurant.ticket.void.approve'){
+    const ticketId=commandPayload?.ticketId,orderId=commandPayload?.orderId,originalVersion=typeof ticketId==='string'?expectedVersions?.['ticket:'+ticketId]:undefined;
+    const expectedStatus=commandType==='restaurant.ticket.serve'?'SERVED':commandType==='restaurant.ticket.void.request'?'VOID_REQUESTED':'VOIDED';
+    return typeof ticketId==='string'&&typeof orderId==='string'&&value.ticketId===ticketId&&value.orderId===orderId&&version('version')
+      &&typeof originalVersion==='number'&&Number.isSafeInteger(originalVersion)&&value.version===originalVersion+1&&value.status===expectedStatus
       &&typeof value.changedAt==='string'&&!Number.isNaN(Date.parse(value.changedAt));
   }
   if(commandType?.startsWith('restaurant.print.job.')){

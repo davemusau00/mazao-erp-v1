@@ -207,7 +207,7 @@ async function fireOrder(client:PoolClient,session:ApiSession,envelope:CommandEn
   const value={...result(updated.rows[0]),batchId,ticketIds,ticketType:type};
   await evidence(client,session,envelope,order,{...value,lineIds:drafts.map(line=>line.id),originalBatchId:original,firedAt});return value;
 }
-type TicketState='NEW'|'ACKNOWLEDGED'|'PREPARING'|'READY';
+type TicketState='NEW'|'ACKNOWLEDGED'|'PREPARING'|'READY'|'SERVED'|'VOID_REQUESTED'|'VOIDED';
 async function advanceTicket(client:PoolClient,session:ApiSession,envelope:CommandEnvelope) {
   access(session,'restaurant.ticket.view');
   const ticketId=envelope.payload.ticketId as string;
@@ -225,12 +225,46 @@ async function advanceTicket(client:PoolClient,session:ApiSession,envelope:Comma
   const key=`ticket:${ticketId}`,expectedVersion=envelope.expectedVersions[key];
   if(!Number.isSafeInteger(expectedVersion)||Number(expectedVersion)<1)throw new DomainError('VALIDATION_FAILED','The current ticket state version is required.');
   if(Number(expectedVersion)!==currentVersion||requestedFrom!==currentStatus)throw new DomainError('VERSION_CONFLICT','This ticket changed on another station. Refresh its current state before continuing.',409,{key,currentVersion,status:currentStatus});
-  const next:Record<TicketState,TicketState|null>={NEW:'ACKNOWLEDGED',ACKNOWLEDGED:'PREPARING',PREPARING:'READY',READY:null};
+  const next:Partial<Record<TicketState,TicketState>>={NEW:'ACKNOWLEDGED',ACKNOWLEDGED:'PREPARING',PREPARING:'READY'};
   if(next[currentStatus]!==requestedTo)throw new DomainError('RESTAURANT_TICKET_TRANSITION_INVALID','Kitchen tickets must move from new to acknowledged, preparing, then ready.',409,{status:currentStatus});
   const inserted=await client.query(`INSERT INTO restaurant.ticket_state_events(id,tenant_id,outlet_id,order_id,ticket_id,station_id,event_version,status,previous_status,command_id,actor_id,actor_name_snapshot,device_id)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING created_at`,[randomUUID(),session.tenantId,session.outletId,ticketRow.order_id,ticketId,ticketRow.station_id,currentVersion+1,requestedTo,currentStatus,envelope.commandId,session.userId,session.fullName,session.deviceId]);
   const changedAt=asIso(inserted.rows[0].created_at),value={ticketId,version:currentVersion+1,status:requestedTo,changedAt};
   await evidence(client,session,envelope,{ticketId,status:currentStatus,version:currentVersion},{...value,actorId:session.userId,stationId:ticketRow.station_id});
+  return value;
+}
+async function handoffOrVoidTicket(client:PoolClient,session:ApiSession,envelope:CommandEnvelope) {
+  const approving=envelope.type==='restaurant.ticket.void.approve';
+  access(session,approving?'restaurant.manage':'restaurant.order');
+  const ticketId=envelope.payload.ticketId as string,orderId=envelope.payload.orderId as string;
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended('restaurant-ticket:'||$1::text||':'||$2::text||':'||$3::text,0))",[session.tenantId,session.outletId,ticketId]);
+  const found=await client.query(`SELECT t.id,t.order_id,t.station_id,o.owner_id FROM restaurant.tickets t
+    JOIN restaurant.orders o ON o.tenant_id=t.tenant_id AND o.outlet_id=t.outlet_id AND o.id=t.order_id
+    WHERE t.tenant_id=$1 AND t.outlet_id=$2 AND t.id=$3 AND t.order_id=$4`,[session.tenantId,session.outletId,ticketId,orderId]);
+  if(!found.rowCount)throw new DomainError('NOT_FOUND','Restaurant ticket was not found for this order at this outlet.',404);
+  const row=found.rows[0],manager=ROLE_PERMISSIONS[session.role].includes('restaurant.manage');
+  if(!manager&&row.owner_id!==session.userId)throw new DomainError('FORBIDDEN','Only the assigned waiter or a restaurant manager can hand off or request a ticket void.',403);
+  const latest=await client.query('SELECT event_version,status FROM restaurant.ticket_state_events WHERE tenant_id=$1 AND outlet_id=$2 AND ticket_id=$3 ORDER BY event_version DESC LIMIT 1',[session.tenantId,session.outletId,ticketId]);
+  if(!latest.rowCount)throw new DomainError('INTERNAL_ERROR','The ticket preparation state is missing.',500);
+  const currentVersion=Number(latest.rows[0].event_version),currentStatus=latest.rows[0].status as TicketState;
+  const key=`ticket:${ticketId}`,expectedVersion=envelope.expectedVersions[key];
+  if(!Number.isSafeInteger(expectedVersion)||Number(expectedVersion)<1)throw new DomainError('VALIDATION_FAILED','The current ticket state version is required.');
+  if(Number(expectedVersion)!==currentVersion)throw new DomainError('VERSION_CONFLICT','This ticket changed on another device. Refresh its current state before continuing.',409,{key,currentVersion,status:currentStatus});
+  let nextStatus:TicketState,reason='';
+  if(envelope.type==='restaurant.ticket.serve') {
+    if(currentStatus!=='READY')throw new DomainError('RESTAURANT_TICKET_HANDOFF_INVALID','Only a ready ticket can be confirmed as served.',409,{status:currentStatus});
+    nextStatus='SERVED';
+  } else if(envelope.type==='restaurant.ticket.void.request') {
+    if(!(['NEW','ACKNOWLEDGED','PREPARING','READY'] as TicketState[]).includes(currentStatus))throw new DomainError('RESTAURANT_TICKET_VOID_INVALID','This ticket can no longer accept a void request.',409,{status:currentStatus});
+    nextStatus='VOID_REQUESTED';reason=text(envelope.payload.reason,500,true);
+  } else {
+    if(currentStatus!=='VOID_REQUESTED')throw new DomainError('RESTAURANT_TICKET_VOID_INVALID','A manager can approve only a pending ticket void request.',409,{status:currentStatus});
+    nextStatus='VOIDED';reason=text(envelope.payload.reason,500,true);
+  }
+  const inserted=await client.query(`INSERT INTO restaurant.ticket_state_events(id,tenant_id,outlet_id,order_id,ticket_id,station_id,event_version,status,previous_status,event_reason,command_id,actor_id,actor_name_snapshot,device_id)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING created_at`,[randomUUID(),session.tenantId,session.outletId,row.order_id,ticketId,row.station_id,currentVersion+1,nextStatus,currentStatus,reason,envelope.commandId,session.userId,session.fullName,session.deviceId]);
+  const changedAt=asIso(inserted.rows[0].created_at),value={ticketId,orderId:row.order_id,version:currentVersion+1,status:nextStatus,changedAt};
+  await evidence(client,session,envelope,{ticketId,orderId:row.order_id,status:currentStatus,version:currentVersion},{...value,actorId:session.userId,stationId:row.station_id,reason});
   return value;
 }
 type PrintJobStatus='QUEUED'|'CLAIMED'|'OPERATOR_CONFIRMED'|'FAILED';
@@ -318,6 +352,7 @@ export async function executeRestaurantOrderCommand(client:PoolClient,session:Ap
   requireCommandAuthority(session,envelope.type);
   if(envelope.type.startsWith('restaurant.print.job.'))return executeRestaurantPrintCommand(client,session,envelope);
   if(envelope.type==='restaurant.ticket.advance')return advanceTicket(client,session,envelope);
+  if(envelope.type==='restaurant.ticket.serve'||envelope.type==='restaurant.ticket.void.request'||envelope.type==='restaurant.ticket.void.approve')return handoffOrVoidTicket(client,session,envelope);
   access(session,'restaurant.order');await lockOrders(client,session);
   try {
     if(envelope.type==='restaurant.order.create')return await createOrder(client,session,envelope);
@@ -347,12 +382,14 @@ export async function listRestaurantOrders(session:ApiSession,query:HistoryQuery
   });
 }
 const ticketSource=`SELECT t.*,b.fire_revision,b.ticket_type,t.created_at sort_at,t.snapshot::text search_text,
-  state.status state_status,state.event_version state_version,state.created_at state_changed_at,state.actor_name_snapshot state_actor_name
+  state.status state_status,state.event_version state_version,state.created_at state_changed_at,state.actor_name_snapshot state_actor_name,
+  state.event_reason AS state_reason,void_request.event_reason AS void_request_reason
   FROM restaurant.tickets t JOIN restaurant.fire_batches b ON b.tenant_id=t.tenant_id AND b.outlet_id=t.outlet_id AND b.order_id=t.order_id AND b.id=t.batch_id
-  LEFT JOIN LATERAL (SELECT e.status,e.event_version,e.created_at,e.actor_name_snapshot FROM restaurant.ticket_state_events e
+  LEFT JOIN LATERAL (SELECT e.status,e.event_version,e.created_at,e.actor_name_snapshot,e.event_reason FROM restaurant.ticket_state_events e
     WHERE e.tenant_id=t.tenant_id AND e.outlet_id=t.outlet_id AND e.ticket_id=t.id ORDER BY e.event_version DESC LIMIT 1) state ON true
+  LEFT JOIN LATERAL (SELECT e.event_reason FROM restaurant.ticket_state_events e WHERE e.tenant_id=t.tenant_id AND e.outlet_id=t.outlet_id AND e.ticket_id=t.id AND e.status='VOID_REQUESTED' ORDER BY e.event_version DESC LIMIT 1) void_request ON true
   WHERE t.tenant_id=$1 AND t.outlet_id=$2`;
-function ticket(row:Row) { return {id:row.id,orderId:row.order_id,batchId:row.batch_id,fireRevision:Number(row.fire_revision),type:row.ticket_type,stationId:row.station_id,stationName:row.station_name_snapshot,stationKind:row.station_kind_snapshot,createdAt:asIso(row.created_at),documentHash:row.document_hash,status:row.state_status as TicketState,stateVersion:Number(row.state_version),stateChangedAt:asIso(row.state_changed_at),stateActorName:row.state_actor_name,snapshot:row.snapshot}; }
+function ticket(row:Row) { return {id:row.id,orderId:row.order_id,batchId:row.batch_id,fireRevision:Number(row.fire_revision),type:row.ticket_type,stationId:row.station_id,stationName:row.station_name_snapshot,stationKind:row.station_kind_snapshot,createdAt:asIso(row.created_at),documentHash:row.document_hash,status:row.state_status as TicketState,stateVersion:Number(row.state_version),stateChangedAt:asIso(row.state_changed_at),stateActorName:row.state_actor_name,stateReason:row.state_reason??'',voidRequestReason:row.void_request_reason??'',snapshot:row.snapshot}; }
 async function orderTickets(client:PoolClient,session:ApiSession,orderId:string,query:HistoryQuery={}) {
   const result=await readHistoryPage(client,session,`restaurant-order-tickets:${orderId}`,query,`${ticketSource} AND t.order_id=$3`,[session.tenantId,session.outletId,orderId]);
   return {tickets:result.rows.map(ticket),page:result.page};

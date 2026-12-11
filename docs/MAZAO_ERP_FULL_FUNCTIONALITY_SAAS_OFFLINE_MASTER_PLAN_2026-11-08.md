@@ -17,7 +17,7 @@ preserves the earlier acceptance and implementation instructions.
 | Milestone | Repository evidence | Next delivery gate |
 | --- | --- | --- |
 | M0–M1 | Credential fencing and recovery (#28), recovery navigation (#29), import resume (#30) and private guest registration (#31) merged in that order. #32 adopted this roadmap. | Validate each resulting main SHA in hosted CI. Keep separate Country and Yako release records and authenticated staging acceptance. |
-| M2 | #26 merged after fixing lost fire-command recovery. Restaurant configuration, orders, fire, and KDS through READY are in main. Print queue #34 and print-width correction #35 are combined at `c6c09f4996d087850c29d8eef0a3f230a1668eda` for reconciliation. | Merge one tested print PR. Deliver served/void, settlement/split tender, and recipe/location in separate slices. Reconcile stock, payments, journals and receipts across a two-station order-to-payment test. |
+| M2 | #26 added restaurant orders, fire and KDS through READY. [PR #37](https://github.com/davemusau00/mazao-erp-v1/pull/37) combines the durable print queue and 80 mm correction. The [ticket handoff slice](67-RESTAURANT-TICKET-HANDOFF.md) records served and reasoned manager-approved voids. | Deliver settlement/split tender and recipe/location in separate slices. Reconcile stock, payments, journals and receipts across a two-station order-to-payment test. |
 | M3 | Core room and stay workflows and private guest registration are present. Receiving and stock counts work online. | Complete folios, deposits, room changes, locations/recipes, packages, purchase orders, receiving/invoice matching, credits and linked corrections. |
 | M4 | The control plane, tenant database router, entitlements and provisioning are roadmap work. | Prove bounded pools, migrations, job context and isolation with two disposable tenants before building managed provisioning and billing. |
 | M5 | Command recovery and the PWA are present. Offline financial authority and device grants are planned. | Establish stable online settlement and device policy before accepting the bounded offline cash and 100-sale replay test. |
@@ -95,7 +95,7 @@ Do not equate a rendered screen, green unit test, merged PR, produced artifact o
 
 ### Not in main or not yet complete
 
-- The print queue is under reconciliation. Restaurant served/void, settlement and guest-room charges remain separate development slices.
+- Restaurant settlement, split tender and guest-room charges remain separate development slices. The [print queue](66-RESTAURANT-PRINT-QUEUE.md) and [ticket handoff](67-RESTAURANT-TICKET-HANDOFF.md) records distinguish code and release evidence.
 - First-class locations/transfers, recipes/sealed-open, packages, purchase orders, partial invoice matching, split tenders, broader refunds, folios, complete finance statements, full hardware integration and real offline financial operations remain incomplete.
 - No independent SaaS billing/provisioning/support control plane or platform-admin console exists in this repository.
 

@@ -163,8 +163,9 @@ operator-reported print failures are implemented in the separate P03 development
 slice ([print queue record](66-RESTAURANT-PRINT-QUEUE.md)); migration, hosted CI
 and physical-printer acceptance remain pending there. A ticket row/outbox event
 or operator-reported print result does not prove kitchen or paper delivery.
-Live KDS `SERVED`, waiter handoff, cancellation after fire, void tickets,
-transfers/splits and exactly-once source settlement remain P1 work.
+The [ticket handoff slice](67-RESTAURANT-TICKET-HANDOFF.md) adds waiter-confirmed
+service and manager-approved station ticket voids. Transfers, split tender and
+exactly-once source settlement remain P1 work.
 
 No restaurant payment, stock reservation/consumption, recipe COGS, journal,
 receipt or hotel folio charge is created here. Prepared-item payment retains the
