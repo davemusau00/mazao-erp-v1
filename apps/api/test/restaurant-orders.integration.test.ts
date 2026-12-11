@@ -357,7 +357,7 @@ if (!process.env.TEST_DATABASE_URL) {
         reject(await submit(blank, envelope(blank, 'configuration.business.update', { ...configuration.business, currency: 'USD' }, { [`business:${blank.tenantId}`]: configuration.business.version })), 'CURRENCY_LOCKED');
         await db.pool.query('INSERT INTO core.tenant_onboarding(tenant_id,bootstrap_key_hash) VALUES($1,$2)', [blank.tenantId, `setup-orders-${blank.tenantId}`]);
         const setup = (await get(blank, '/restaurant/configuration')).configuration;
-        assert.equal(setup.availability.ordering, false); assert.equal(setup.availability.fire, false); assert.equal(setup.availability.printing, false);
+        assert.equal(setup.availability.ordering, false); assert.equal(setup.availability.fire, false); assert.equal(setup.availability.printing, false); assert.equal(setup.availability.kds, false);
         for (const path of ['/restaurant/orders', `/restaurant/orders/${created.orderId}`, '/restaurant/menu', '/restaurant/ticket-stations']) {
           reject(await app.inject({ url: `/api/v1${path}`, headers: blank.headers }), 'ONBOARDING_REQUIRED');
         }

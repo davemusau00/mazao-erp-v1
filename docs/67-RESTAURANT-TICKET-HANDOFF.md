@@ -38,6 +38,9 @@ refunds, split tender, recipe consumption, stock movements, guest-folio charges
 and accounting entries remain separate workflows.
 
 An upgrade should verify the migration checksum rerun against a populated
-restore. Old API and PWA builds expect only preparation states through READY.
-After service or void events exist, rollback to those builds requires a
-compatibility review or a forward fix that preserves those events.
+restore and verify that station terminals loaded the matched PWA and API.
+Older PWAs accept the legacy configuration flag but reject ticket responses
+containing SERVED, VOID_REQUESTED or VOIDED. An affected terminal should refresh
+the PWA and reload the order before further actions. After service or void
+events exist, an application rollback must use a build that can read them or
+a forward fix that preserves the events.
