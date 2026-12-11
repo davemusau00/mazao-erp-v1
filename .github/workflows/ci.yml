@@ -36,6 +36,15 @@ jobs:
           --health-retries 5
     steps:
       - uses: actions/checkout@v4
+      - name: Verify release scripts and artifact fixtures
+        run: |
+          for script in infra/activate-release.sh infra/mazaoyako/activate-release.sh; do
+            bash -n "$script"
+          done
+          python3 -B -m unittest discover -s infra/tests -v
+      - name: Verify release evidence gates
+        shell: pwsh
+        run: ./infra/tests/Test-MazaoReleaseEvidence.ps1
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3

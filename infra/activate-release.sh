@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run only after passing CI artifacts and a verified off-host restore checkpoint.
 # Usage: bash activate-release.sh <full-commit-sha> <api-zip-sha256> <pwa-tar-sha256>
-set -euo pipefail
+set -Eeuo pipefail
 umask 077
 release=${1:?full commit SHA required}
 api_hash=${2:?API artifact ZIP checksum required}
@@ -33,6 +33,15 @@ mkdir -p "incoming/api-$release" backups
 unzip -o "$api_zip" -d "incoming/api-$release"
 docker load -i "incoming/api-$release/mazao-api-image.tar"
 test "$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$release"
+verified_image_id=$(docker image inspect "$image" --format '{{.Id}}')
+[[ $verified_image_id =~ ^sha256:[a-f0-9]{64}$ ]]
+if [[ ${MAZAO_UPGRADE_ONLY:-0} == 1 ]]; then
+  expected_images=" ${MAZAO_EXPECTED_API_IMAGES:?candidate API image IDs required} "
+  [[ $expected_images == *" $verified_image_id "* ]]
+  test "$(docker image inspect "$verified_image_id" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$release"
+  test "$(docker image inspect "$verified_image_id" --format '{{json .RootFS.Layers}}')" = "${MAZAO_EXPECTED_API_ROOTFS:?candidate API root filesystem required}"
+  test "$(docker image inspect "$verified_image_id" --format '{{.Os}}/{{.Architecture}}')" = linux/amd64
+fi
 sudo -n install -d -m 755 "$stage"
 sudo -n tar -xzf "$pwa_tar" -C "$stage"
 test -f "$stage/index.html"
@@ -45,20 +54,50 @@ previous_static=$(readlink /var/www/mazao/current)
 [[ $previous_static == /var/www/mazao/releases/* ]]
 printf '%s\n' "$previous_static" > "backups/pwa-before-$release"
 compose() { docker compose --project-name mazao --env-file /srv/mazao/.env -f /srv/mazao/compose.yml "$@"; }
+compose_pinned() {
+  local api_id=$1
+  shift
+  local override
+  printf -v override 'services:\n  api:\n    image: "%s"\n    pull_policy: never\n' "$api_id"
+  compose -f - "$@" <<< "$override"
+}
+existing_db=$(compose ps --status running -q db)
+test -n "$existing_db"
+db_identity=$(docker inspect "$existing_db" --format '{{.Id}} {{.State.Health.Status}}')
+[[ $db_identity == *' healthy' ]]
+if [[ ${MAZAO_UPGRADE_ONLY:-0} == 1 ]]; then
+  [[ $db_identity == "${MAZAO_EXPECTED_DB_CONTAINER:?database container ID required} healthy" ]]
+fi
+previous_image_id=$(docker inspect mazao-api-1 --format '{{.Image}}')
+[[ $previous_image_id =~ ^sha256:[a-f0-9]{64}$ ]]
+if [[ ${MAZAO_UPGRADE_ONLY:-0} == 1 ]]; then
+  test "$previous_image_id" = "${MAZAO_EXPECTED_PREVIOUS_API_IMAGE:?prior API image ID required}"
+fi
+test "$(docker image inspect "$previous_image_id" --format '{{.Id}}')" = "$previous_image_id"
 rollback() {
   trap - ERR
+  if [[ ${MAZAO_UPGRADE_RECOVERY_MODE:-} == forward-recovery && ${migration_attempted:-0} == 1 ]]; then
+    echo 'Migration was attempted. Keep writes paused and follow the rehearsed forward recovery.' >&2
+    exit 1
+  fi
   set +e
   echo 'Activation failed; restoring the previous Mazao API/static release without reversing migrations.' >&2
-  cp "backups/env-before-$release" .env || { echo 'Could not restore the Mazao environment; operator recovery is required.' >&2; exit 1; }
-  compose up -d --no-deps --wait --wait-timeout 120 api
-  rollback_api_status=$?
+  rollback_api_status=1
+  if cp "backups/env-before-$release" .env; then
+    compose_pinned "$previous_image_id" up -d --no-deps --no-build --pull never --wait --wait-timeout 120 api
+    rollback_api_status=$?
+  fi
+  rollback_static_status=0
   if [[ $(readlink /var/www/mazao/current) != "$previous_static" ]]; then
-    sudo -n ln -s "$previous_static" /var/www/mazao/current.rollback
-    sudo -n mv -Tf /var/www/mazao/current.rollback /var/www/mazao/current
+    sudo -n ln -s "$previous_static" /var/www/mazao/current.rollback &&
+      sudo -n mv -Tf /var/www/mazao/current.rollback /var/www/mazao/current
+    rollback_static_status=$?
   fi
   curl --retry 5 --retry-all-errors --retry-delay 1 --fail --silent --show-error http://127.0.0.1:4101/api/v1/health/ready
   rollback_ready_status=$?
-  if [[ $rollback_api_status != 0 || $rollback_ready_status != 0 || $(readlink /var/www/mazao/current) != "$previous_static" ]]; then
+  if [[ $rollback_api_status != 0 || $rollback_static_status != 0 || $rollback_ready_status != 0 ||
+    $(docker inspect mazao-api-1 --format '{{.Image}}') != "$previous_image_id" ||
+    $(readlink /var/www/mazao/current) != "$previous_static" ]]; then
     echo 'Rollback verification failed; inspect only the Mazao project before routing further traffic.' >&2
   else
     echo 'Previous Mazao API is ready and static release restored.' >&2
@@ -68,15 +107,28 @@ rollback() {
 trap rollback ERR
 sed -i "s|^MAZAO_API_IMAGE=.*|MAZAO_API_IMAGE=$image|" .env
 compose config --quiet
-compose run -T --rm --no-deps api bun apps/api/src/migration.ts
-compose run -T --rm --no-deps api bun apps/api/src/migration.ts
-compose up -d --no-deps --wait --wait-timeout 120 api
-test "$(docker inspect mazao-api-1 --format '{{.Config.Image}}')" = "$image"
+test "$(compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["api"]["image"])')" = "$image"
+migration_attempted=1
+compose_pinned "$verified_image_id" run -T --interactive=false --rm --no-deps --pull never api bun apps/api/src/migration.ts
+compose_pinned "$verified_image_id" run -T --interactive=false --rm --no-deps --pull never api bun apps/api/src/migration.ts
+compose_pinned "$verified_image_id" up -d --no-deps --no-build --pull never --wait --wait-timeout 120 api
+test "$(docker inspect mazao-api-1 --format '{{.Image}}')" = "$verified_image_id"
 curl --fail --silent --show-error http://127.0.0.1:4101/api/v1/health/ready
 sudo -n ln -s "$destination" "/var/www/mazao/current.$release.next"
 sudo -n mv -Tf "/var/www/mazao/current.$release.next" /var/www/mazao/current
-curl --retry 5 --retry-all-errors --retry-delay 1 --resolve mazao.davemusau.co.ke:443:127.0.0.1 --fail --silent --show-error https://mazao.davemusau.co.ke/api/v1/health/ready
+probe_country() {
+  local domain=$1
+  curl --retry 5 --retry-all-errors --retry-delay 1 --resolve "$domain:443:127.0.0.1" --fail --silent --show-error "https://$domain/api/v1/health/ready"
+}
+probe_country country.mazaoyako.co.ke
+nginx_config=$(sudo -n nginx -T 2>/dev/null)
+if grep -Eq '^[[:space:]]*server_name[[:space:]].*mazao\.davemusau\.co\.ke([;[:space:]]|$)' <<< "$nginx_config"; then
+  probe_country mazao.davemusau.co.ke
+fi
 sudo -n nginx -t
 printf '%s\n' "$release" > release-sha
 trap - ERR
+if [[ ${MAZAO_UPGRADE_ONLY:-0} == 1 ]]; then
+  printf 'MAZAO_VERIFIED_RUNTIME_IMAGE=%s\n' "$verified_image_id"
+fi
 printf '\nMazao release activated: %s\n' "$release"

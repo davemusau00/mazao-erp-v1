@@ -18,7 +18,7 @@ After the full check job passes on a push to main:
 
 Deploy Yako only from the `mazaoyako-pwa-<full-commit-sha>` and `mazao-api-image-<full-commit-sha>` artifacts produced by a successful `main` run for the same SHA. The PWA artifact is already compiled for the API subdomain; do not rebuild or edit it on the VPS.
 
-The workflow does not deploy, run migrations against production, create a tenant, or enable business capabilities. Production activation is a separate operator action following docs/13-INFRA-DEPLOYMENT.md. Do not deploy local or uncommitted builds.
+Production activation is a separate operator action. For an existing deployment, follow the [release orchestrator runbook](RELEASE-ORCHESTRATOR.md) to verify artifacts, rehearsals and the selected deployment before running the activation script. Deploy only artifacts from successful `main` workflows.
 
 ## Image and supply-chain boundaries
 
