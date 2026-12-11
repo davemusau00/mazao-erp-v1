@@ -65,7 +65,7 @@ Keep writes paused after any failure or lost connection. Capture the live state 
 
 ## Local checks
 
-Use these commands to run the artifact and evidence fixtures. The fixtures use temporary files and require no GitHub or VPS connection.
+The required TypeScript and production build job runs the artifact and evidence fixtures and checks both activation scripts for Bash syntax errors. The fixtures use temporary files and require no GitHub or VPS connection. Run them locally with these commands.
 
 ~~~powershell
 python -B -m unittest discover -s infra/tests -v

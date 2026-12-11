@@ -15,6 +15,10 @@ function Assert-Rejected([scriptblock]$Check, [string]$ExpectedError) {
 
 $hash = 'a' * 64
 $commit = 'b' * 40
+$now = [DateTimeOffset]::UtcNow
+Assert-MazaoFreshTimestamp $now 'Fixture timestamp' 1 | Out-Null
+Assert-MazaoFreshTimestamp $now.UtcDateTime 'Fixture timestamp' 1 | Out-Null
+Assert-Rejected { Assert-MazaoFreshTimestamp $now.DateTime 'Fixture timestamp' 1 } 'requires a timestamp with a UTC offset'
 $ledger = @([pscustomobject]@{ version = '001_initial'; checksum = $hash })
 $candidate = $ledger + [pscustomobject]@{ version = '002_added'; checksum = 'c' * 64 }
 Assert-MazaoLedger $ledger $candidate

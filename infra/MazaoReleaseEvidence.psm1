@@ -58,9 +58,15 @@ function Get-MazaoConfirmationPhrase([string]$Deployment, [string]$CommitSha) {
     "ACTIVATE $($Deployment.ToUpperInvariant()) $CommitSha"
 }
 
-function Assert-MazaoFreshTimestamp([string]$Value, [string]$Description, [int]$MaxAgeHours) {
-    if ($Value -notmatch '(?:Z|[+-]\d\d:\d\d)$') { throw "$Description requires a timestamp with a UTC offset." }
-    $stamp = [DateTimeOffset]::Parse($Value, [Globalization.CultureInfo]::InvariantCulture)
+function Assert-MazaoFreshTimestamp($Value, [string]$Description, [int]$MaxAgeHours) {
+    # PowerShell versions differ in whether ConvertFrom-Json converts ISO timestamps.
+    if ($Value -is [DateTimeOffset] -or ($Value -is [DateTime] -and $Value.Kind -ne [DateTimeKind]::Unspecified)) {
+        $stamp = [DateTimeOffset]$Value
+    } elseif ($Value -is [string] -and $Value -match '(?:Z|[+-]\d\d:\d\d)$') {
+        $stamp = [DateTimeOffset]::Parse($Value, [Globalization.CultureInfo]::InvariantCulture)
+    } else {
+        throw "$Description requires a timestamp with a UTC offset."
+    }
     $age = [DateTimeOffset]::UtcNow - $stamp
     if ($age.TotalHours -gt $MaxAgeHours -or $age.TotalMinutes -lt -5) { throw "$Description is stale or in the future." }
     return $stamp
