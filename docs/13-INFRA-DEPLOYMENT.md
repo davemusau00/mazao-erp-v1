@@ -1,6 +1,11 @@
 # Infrastructure and deployment
 
-## Verified shared host
+## Historical shared-host snapshot — 14 October 2026
+
+The host inventory below records the environment observed on 14 October 2026;
+See the [separate deployment baselines](MAZAO_ERP_FULL_FUNCTIONALITY_SAAS_OFFLINE_MASTER_PLAN_2026-11-08.md#separate-deployment-baselines)
+for the dated inspection of Country and Yako on `38.247.142.209`.
+Verify each current runtime identity and ledger before release preparation.
 
 Read-only inventory was performed on 14 October 2026 before installing Mazao.
 
@@ -20,9 +25,11 @@ The existing host contains independent ServOS projects (serveos-prod, serveos-ne
 
 Ports 80, 443, and 22 are in use. Host loopback ports 3000, 3001, 3101–3104, 3202, and 3203 are also in use. PostgreSQL containers publish no host listener on 5432. Mazao uses only 127.0.0.1:4101 for its API, with PostgreSQL private to its own Docker network.
 
-## Mazao topology
+## Historical Country topology
 
-The canonical application origin is https://mazao.davemusau.co.ke. The PWA calls relative /api/v1 URLs, so Nginx serves the static PWA and proxies that path to the API at 127.0.0.1:4101. This keeps browser requests same-origin and matches the API's current origin checks. mazaoapi.davemusau.co.ke is DNS-resolved but unused in this deployment; do not add a second API vhost until the client and API explicitly support cross-origin requests.
+The original configuration below used https://mazao.davemusau.co.ke. Country
+now serves users at `country.mazaoyako.co.ke`. Verify the live Country origin,
+aliases and proxy configuration before adapting the original activation steps. The PWA calls relative /api/v1 URLs, so Nginx serves the static PWA and proxies that path to the API at 127.0.0.1:4101. This keeps browser requests same-origin and matches the API's current origin checks. mazaoapi.davemusau.co.ke is DNS-resolved but unused in this deployment; do not add a second API vhost until the client and API explicitly support cross-origin requests.
 
 Production builds require an authenticated server session. A missing session shows the sign-in screen; a failed session lookup offers retry without a demo fallback. Sign-out and rejected/expired sessions return to sign-in. Browser password-manager values are read directly from the form controls. Every build, including the local Vite server, now requires a server session. There is no VITE_ALLOW_LOCAL_PREVIEW escape. The entry graph excludes archived preview workspaces and browser financial storage.
 
@@ -51,7 +58,10 @@ For each release:
 5. Install only the Mazao Nginx site. Obtain a certificate for mazao.davemusau.co.ke using the existing Certbot installation and verified DNS, run nginx -t, then perform a graceful reload. Do not add an API subdomain vhost.
 6. Verify the PWA and same-origin live/readiness endpoints over HTTPS. Check existing Nginx routes and containers before and after activation.
 
-The local SSH alias mazao-live points to administrator@93.127.131.55 using the existing id_ed25519 key with strict host checking. No new key needs to be installed on this server.
+The local SSH alias `mazao-live` was recorded as `administrator@93.127.131.55`
+at the time of this snapshot. It is historical and has not been updated or
+verified against the owner-confirmed current address `38.247.142.209`. Confirm
+the host key and routing before using an SSH connection.
 
 Keep the prior PWA symlink target and a dated copy of the Mazao Nginx file for rollback. Roll back only Mazao's API image, static symlink, and vhost. Never stop or recreate another Compose project, remove an existing volume, or reverse a database migration. Do not open the pilot for business data until its off-host backup and restore procedure has been verified.
 
