@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Activate only CI artifacts from a successful main workflow for this exact SHA.
-set -euo pipefail
+set -Eeuo pipefail
 umask 077
 release=${1:?full source commit SHA required}
 api_tar_hash=${2:?API image TAR SHA-256 required}
@@ -32,6 +32,13 @@ sudo -n nginx -t
 mkdir -p incoming backups
 sudo -n docker load -i "$api_tar"
 test "$(sudo -n docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$release"
+if [[ ${MAZAO_UPGRADE_ONLY:-0} == 1 ]]; then
+  # Verify package filesystem identity, then pin the ID used by this Docker engine.
+  test "$(sudo -n docker image inspect "$image" --format '{{json .RootFS.Layers}}')" = "${MAZAO_EXPECTED_API_ROOTFS:?candidate API root filesystem required}"
+  test "$(sudo -n docker image inspect "$image" --format '{{.Os}}/{{.Architecture}}')" = linux/amd64
+  verified_image_id=$(sudo -n docker image inspect "$image" --format '{{.Id}}')
+  [[ $verified_image_id =~ ^sha256:[a-f0-9]{64}$ ]]
+fi
 sudo -n install -d -o www-data -g www-data -m 755 "$stage"
 sudo -n tar -xzf "$pwa_tar" -C "$stage"
 test -f "$stage/index.html"
@@ -44,37 +51,77 @@ sudo -n mv -T "$stage" "$destination"
 cp .env "backups/env-before-$release"
 chmod 600 "backups/env-before-$release"
 previous_static=''
+previous_image_id=''
 if [[ -L /var/www/mazaoyako/current ]]; then
   previous_static=$(readlink -f /var/www/mazaoyako/current)
   [[ $previous_static == /var/www/mazaoyako/releases/* ]]
+  previous_image_id=$(sudo -n docker inspect mazaoyako-api-1 --format '{{.Image}}')
 fi
 printf '%s\n' "$previous_static" > "backups/pwa-before-$release"
 
 rollback() {
   local rc=$?
   trap - ERR
+  if [[ ${MAZAO_UPGRADE_RECOVERY_MODE:-} == forward-recovery && ${migration_attempted:-0} == 1 ]]; then
+    echo 'Migration was attempted. Keep writes paused and follow the rehearsed forward recovery.' >&2
+    exit 1
+  fi
   set +e
   echo 'Mazao Yako activation failed; restoring its prior API/static configuration when one exists.' >&2
-  cp "backups/env-before-$release" .env
+  rollback_env_status=0
+  cp "backups/env-before-$release" .env || rollback_env_status=$?
   if [[ -n "$previous_static" ]]; then
-    "${compose[@]}" up -d --no-deps --wait --wait-timeout 120 api
-    sudo -n ln -s "$previous_static" "/var/www/mazaoyako/current.rollback"
-    sudo -n mv -Tf "/var/www/mazaoyako/current.rollback" /var/www/mazaoyako/current
+    rollback_api_status=1
+    if [[ $rollback_env_status == 0 ]]; then
+      "${compose[@]}" up -d --no-deps --wait --wait-timeout 120 api
+      rollback_api_status=$?
+    fi
+    rollback_static_status=0
+    if [[ $(readlink -f /var/www/mazaoyako/current) != "$previous_static" ]]; then
+      sudo -n ln -s "$previous_static" /var/www/mazaoyako/current.rollback &&
+        sudo -n mv -Tf /var/www/mazaoyako/current.rollback /var/www/mazaoyako/current
+      rollback_static_status=$?
+    fi
     curl --retry 5 --retry-all-errors --retry-delay 1 --fail --silent --show-error http://127.0.0.1:4102/api/v1/health/ready
+    rollback_ready_status=$?
+    if [[ $rollback_api_status != 0 || $rollback_static_status != 0 || $rollback_ready_status != 0 ||
+      $(sudo -n docker inspect mazaoyako-api-1 --format '{{.Image}}') != "$previous_image_id" ||
+      $(readlink -f /var/www/mazaoyako/current) != "$previous_static" ]]; then
+      echo 'Yako rollback verification failed. Keep writes paused and inspect the project.' >&2
+    else
+      echo 'Previous Yako API is ready and static release restored.' >&2
+    fi
   else
     echo 'This was the initial Yako activation; existing applications were not changed.' >&2
   fi
   exit "$rc"
 }
+if [[ -n "$previous_static" || ${MAZAO_UPGRADE_ONLY:-0} == 1 ]]; then
+  existing_db=$("${compose[@]}" ps --status running -q db)
+  [[ -n "$previous_static" && -n "$existing_db" ]]
+  db_identity=$(sudo -n docker inspect "$existing_db" --format '{{.Id}} {{.State.Health.Status}}')
+  [[ $db_identity == *' healthy' ]]
+  if [[ ${MAZAO_UPGRADE_ONLY:-0} == 1 ]]; then
+    [[ $db_identity == "${MAZAO_EXPECTED_DB_CONTAINER:?database container ID required} healthy" ]]
+  fi
+fi
+
 trap rollback ERR
 
 sed -i "s|^MAZAO_API_IMAGE=.*|MAZAO_API_IMAGE=$image|" .env
 "${compose[@]}" config --quiet
-"${compose[@]}" up -d --wait --wait-timeout 120 db
+test "$("${compose[@]}" config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["api"]["image"])')" = "$image"
+if [[ -z "$previous_static" ]]; then
+  "${compose[@]}" up -d --wait --wait-timeout 120 db
+fi
+migration_attempted=1
 "${compose[@]}" run -T --rm --no-deps api bun apps/api/src/migration.ts
 "${compose[@]}" run -T --rm --no-deps api bun apps/api/src/migration.ts
 "${compose[@]}" up -d --no-deps --wait --wait-timeout 120 api
 test "$(sudo -n docker inspect mazaoyako-api-1 --format '{{.Config.Image}}')" = "$image"
+if [[ ${MAZAO_UPGRADE_ONLY:-0} == 1 ]]; then
+  test "$(sudo -n docker inspect mazaoyako-api-1 --format '{{.Image}}')" = "$verified_image_id"
+fi
 network_config=$(sudo -n docker network inspect mazaoyako-private --format '{{json .IPAM.Config}}')
 python3 -c 'import json,sys; config=json.loads(sys.argv[1]); assert len(config)==1 and config[0]["Subnet"]=="172.26.0.0/24" and config[0]["Gateway"]=="172.26.0.1", config' "$network_config"
 api_pid=$(sudo -n docker inspect mazaoyako-api-1 --format '{{.State.Pid}}')
@@ -93,7 +140,7 @@ rejected=$(curl --silent --show-error --include --request OPTIONS http://127.0.0
   --header 'Origin: https://attacker.invalid' --header 'Access-Control-Request-Method: POST' \
   --header 'Access-Control-Request-Headers: content-type')
 grep -q '^HTTP/[^ ]* 403' <<< "$rejected"
-! grep -Eqi '^access-control-allow-origin:' <<< "$rejected"
+if grep -Eqi '^access-control-allow-origin:' <<< "$rejected"; then false; fi
 
 sudo -n ln -s "$destination" "/var/www/mazaoyako/current.$release.next"
 sudo -n mv -Tf "/var/www/mazaoyako/current.$release.next" /var/www/mazaoyako/current
@@ -109,4 +156,7 @@ grep -Fqi 'access-control-allow-credentials: true' <<< "$public_preflight"
 
 printf '%s\n' "$release" > release-sha
 trap - ERR
+if [[ ${MAZAO_UPGRADE_ONLY:-0} == 1 ]]; then
+  printf 'MAZAO_VERIFIED_RUNTIME_IMAGE=%s\n' "$verified_image_id"
+fi
 printf '\nMazao Yako release activated: %s\n' "$release"

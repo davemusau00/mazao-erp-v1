@@ -1,0 +1,146 @@
+import hashlib
+from io import BytesIO
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+import zipfile
+
+
+INFRA = Path(__file__).resolve().parents[1]
+COMMIT = "1" * 40
+VERSION = "001_fixture"
+MIGRATION = b"SELECT 1;\n"
+PWA = {"index.html": b"<html></html>", "assets/app.js": b"console.log('fixture');"}
+
+
+def sha256(content):
+    return hashlib.sha256(content).hexdigest()
+
+
+def zip_digest(path):
+    return "sha256:" + sha256(path.read_bytes())
+
+
+def make_tar(files, mode="w"):
+    output = BytesIO()
+    with tarfile.open(fileobj=output, mode=mode) as archive:
+        for name, content in files.items():
+            entry = tarfile.TarInfo(name)
+            entry.size = len(content)
+            archive.addfile(entry, BytesIO(content))
+    return output.getvalue()
+
+
+class ReleaseArtifactTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        layer = make_tar({f"app/apps/api/migrations/{VERSION}.sql": MIGRATION})
+        config = {
+            "architecture": "amd64",
+            "os": "linux",
+            "config": {"Labels": {"org.opencontainers.image.revision": COMMIT}},
+            "rootfs": {"type": "layers", "diff_ids": ["sha256:" + sha256(layer)]},
+        }
+        manifest = [{
+            "RepoTags": [f"ghcr.io/davemusau00/mazao-erp-v1/api:{COMMIT}"],
+            "Config": "config.json",
+            "Layers": ["layer.tar"],
+        }]
+        self.image = make_tar({
+            "manifest.json": json.dumps(manifest).encode(),
+            "config.json": json.dumps(config).encode(),
+            "layer.tar": layer,
+        })
+        self.api_zip = self.root / "hosted-api.zip"
+        self.pwa_zip = self.root / "hosted-pwa.zip"
+        with zipfile.ZipFile(self.api_zip, "w") as archive:
+            archive.writestr("mazao-api-image.tar", self.image)
+        with zipfile.ZipFile(self.pwa_zip, "w") as archive:
+            for name, content in PWA.items():
+                archive.writestr(name, content)
+        self.api_digest = zip_digest(self.api_zip)
+        self.pwa_digest = zip_digest(self.pwa_zip)
+
+    def package(self, deployment, api_digest=None):
+        output = self.root / deployment
+        output.mkdir()
+        result = subprocess.run(
+            [
+                sys.executable, str(INFRA / "mazao-release-artifacts.py"),
+                str(output), deployment, COMMIT, "1", api_digest or self.api_digest, "2", self.pwa_digest,
+                "--api-archive", str(self.api_zip), "--pwa-archive", str(self.pwa_zip),
+            ],
+            capture_output=True, text=True, check=False,
+        )
+        api_suffix = "tar" if deployment == "Yako" else "zip"
+        return result, output / f"api-{COMMIT}.{api_suffix}", output / f"pwa-{COMMIT}.tar.gz"
+
+    def verify_package(self, deployment, api, pwa, migration=MIGRATION):
+        ledger = [{"version": VERSION, "checksum": sha256(migration)}]
+        return subprocess.run(
+            [
+                sys.executable, str(INFRA / "mazao-release-package.py"),
+                deployment, COMMIT, str(api), str(pwa), self.api_digest, self.pwa_digest,
+            ],
+            input=json.dumps(ledger), capture_output=True, text=True, check=False,
+        )
+
+    def test_same_commit_packages_in_each_deployment_format(self):
+        for deployment in ("Yako", "Country"):
+            with self.subTest(deployment=deployment):
+                result, api, pwa = self.package(deployment)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                result = self.verify_package(deployment, api, pwa)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                metadata = json.loads(result.stdout)
+                self.assertEqual(metadata["pwaIndexSha256"], sha256(PWA["index.html"]))
+                self.assertEqual(len(metadata["apiRootFsDiffIds"]), 1)
+
+    def test_downloaded_zip_must_match_hosted_digest(self):
+        result, api, pwa = self.package("Yako", "sha256:" + "0" * 64)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("GitHub archive digest did not match", result.stderr)
+        self.assertFalse(api.exists() or pwa.exists())
+
+    def test_original_zip_must_still_match_during_package_verification(self):
+        result, api, pwa = self.package("Country")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with api.open("ab") as output:
+            output.write(b"tampered")
+        result = self.verify_package("Country", api, pwa)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Original artifact ZIP digest differs", result.stderr)
+
+    def test_repackaged_api_must_match_hosted_tar(self):
+        result, api, pwa = self.package("Yako")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with api.open("ab") as output:
+            output.write(b"tampered")
+        result = self.verify_package("Yako", api, pwa)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Yako API TAR differs", result.stderr)
+
+    def test_repackaged_pwa_must_match_hosted_zip(self):
+        result, api, pwa = self.package("Country")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        pwa.write_bytes(make_tar({**PWA, "assets/app.js": b"tampered"}, mode="w:gz"))
+        result = self.verify_package("Country", api, pwa)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("PWA package differs", result.stderr)
+
+    def test_packaged_migration_must_match_git_manifest(self):
+        result, api, pwa = self.package("Yako")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.verify_package("Yako", api, pwa, migration=b"SELECT 2;\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Packaged migrations differ from Git", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
