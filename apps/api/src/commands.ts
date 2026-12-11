@@ -181,8 +181,11 @@ export async function executeCommand(client: PoolClient, session: ApiSession, en
     case 'restaurant.order.save':
     case 'restaurant.order.hold':
     case 'restaurant.order.cancel':
-    case 'restaurant.order.fire': return executeRestaurantOrderCommand(client,session,envelope);
-    case 'restaurant.ticket.advance': return executeRestaurantOrderCommand(client,session,envelope);
+    case 'restaurant.order.fire':
+    case 'restaurant.ticket.advance':
+    case 'restaurant.ticket.serve':
+    case 'restaurant.ticket.void.request':
+    case 'restaurant.ticket.void.approve': return executeRestaurantOrderCommand(client,session,envelope);
     case 'restaurant.print.job.claim':
     case 'restaurant.print.job.confirm':
     case 'restaurant.print.job.fail':

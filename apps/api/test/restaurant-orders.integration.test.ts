@@ -240,6 +240,92 @@ if (!process.env.TEST_DATABASE_URL) {
         assert.equal((await db.pool.query('SELECT count(*)::int n FROM restaurant.ticket_state_events WHERE ticket_id=$1',[kitchenTicket.id])).rows[0].n,4);
         firstTickets=firstTickets.map((ticket:any)=>ticket.id===current.id?current:ticket);
       });
+      await t.test('handoff and manager-approved voids preserve scoped, exact-once ticket evidence', async () => {
+        const kitchenTicket = firstTickets.find((ticket: any) => ticket.stationId === kitchen)!;
+        const barTicket = firstTickets.find((ticket: any) => ticket.stationId === bar)!;
+        const manager = await actor(context, 'manager');
+        const action = (a: Actor, type: string, ticketId: string, version: number, reason?: string, orderId = order.id) =>
+          envelope(a, type, { orderId, ticketId, ...(reason === undefined ? {} : { reason }) }, { [`ticket:${ticketId}`]: version });
+        const jobs = async () => (await db.pool.query('SELECT * FROM restaurant.print_jobs WHERE order_id=$1 ORDER BY id', [order.id])).rows;
+        const jobsBefore = await jobs();
+        const sourcesBefore = await details(waiter, order.id);
+
+        reject(await submit(waiter, action(waiter, 'restaurant.ticket.serve', barTicket.id, 1)), 'RESTAURANT_TICKET_HANDOFF_INVALID');
+        reject(await submit(waiter, action(waiter, 'restaurant.ticket.serve', kitchenTicket.id, 4, undefined, randomUUID())), 'NOT_FOUND');
+        reject(await submit(second, action(second, 'restaurant.ticket.serve', kitchenTicket.id, 4)), 'FORBIDDEN');
+        reject(await submit(cook, action(cook, 'restaurant.ticket.serve', kitchenTicket.id, 4)), 'FORBIDDEN');
+        for (const outsider of [foreign, other]) {
+          reject(await submit(outsider, action(outsider, 'restaurant.ticket.serve', kitchenTicket.id, 4)), 'NOT_FOUND');
+        }
+
+        const serve = action(waiter, 'restaurant.ticket.serve', kitchenTicket.id, 4);
+        const otherServe = action(waiter, 'restaurant.ticket.serve', kitchenTicket.id, 4);
+        const serveResponses = await Promise.all([submit(waiter, serve), submit(waiter, otherServe)]);
+        const winner = serveResponses.findIndex(response => response.json().status === 'CONFIRMED');
+        assert.ok(winner >= 0);
+        const served = serveResponses[winner].json();
+        const originalServe = [serve, otherServe][winner];
+        reject(serveResponses[1 - winner], 'VERSION_CONFLICT');
+        assert.deepEqual(served.value, { ticketId: kitchenTicket.id, orderId: order.id, version: 5, status: 'SERVED', changedAt: served.value.changedAt });
+        assert.deepEqual((await submit(waiter, originalServe)).json(), served);
+        assert.deepEqual((await get(waiter, `/commands/${originalServe.commandId}`)).response.value, served.value);
+        reject(await app.inject({ url: `/api/v1/commands/${originalServe.commandId}`, headers: second.headers }), 'NOT_FOUND');
+        reject(await submit(waiter, action(waiter, 'restaurant.ticket.void.request', kitchenTicket.id, 5, 'Guest changed their mind')), 'RESTAURANT_TICKET_VOID_INVALID');
+
+        const waiterReason = 'Guest cancelled before the drink was prepared';
+        const managerReason = 'Approved before preparation';
+        reject(await submit(manager, action(manager, 'restaurant.ticket.void.approve', barTicket.id, 1, managerReason)), 'RESTAURANT_TICKET_VOID_INVALID');
+        reject(await submit(second, action(second, 'restaurant.ticket.void.request', barTicket.id, 1, waiterReason)), 'FORBIDDEN');
+        reject(await submit(waiter, action(waiter, 'restaurant.ticket.void.request', barTicket.id, 1, '   ')), 'VALIDATION_FAILED');
+        const request = action(waiter, 'restaurant.ticket.void.request', barTicket.id, 1, waiterReason);
+        const requested = (await submit(waiter, request)).json();
+        assert.equal(requested.status, 'CONFIRMED', JSON.stringify(requested));
+        assert.equal(requested.value.status, 'VOID_REQUESTED');
+        assert.equal(requested.value.version, 2);
+        assert.deepEqual((await get(waiter, `/commands/${request.commandId}`)).response.value, requested.value);
+        assert.deepEqual((await submit(waiter, request)).json(), requested);
+        const pending = (await get(manager, `/restaurant/stations/${bar}/tickets`)).tickets.find((row: any) => row.id === barTicket.id);
+        assert.equal(pending.status, 'VOID_REQUESTED');
+        assert.equal(pending.stateReason, waiterReason);
+        assert.equal(pending.voidRequestReason, waiterReason);
+        reject(await submit(waiter, action(waiter, 'restaurant.ticket.void.approve', barTicket.id, 2, managerReason)), 'FORBIDDEN');
+        reject(await submit(cook, action(cook, 'restaurant.ticket.void.approve', barTicket.id, 2, managerReason)), 'FORBIDDEN');
+        reject(await submit(manager, action(manager, 'restaurant.ticket.void.approve', barTicket.id, 1, managerReason)), 'VERSION_CONFLICT');
+        reject(await submit(manager, envelope(manager, 'restaurant.ticket.advance',
+          { ticketId: barTicket.id, fromStatus: 'NEW', toStatus: 'ACKNOWLEDGED' }, { [`ticket:${barTicket.id}`]: 2 })), 'VERSION_CONFLICT');
+        const approve = action(manager, 'restaurant.ticket.void.approve', barTicket.id, 2, managerReason);
+        const approved = (await submit(manager, approve)).json();
+        assert.equal(approved.status, 'CONFIRMED', JSON.stringify(approved));
+        assert.equal(approved.value.status, 'VOIDED');
+        assert.equal(approved.value.version, 3);
+        assert.deepEqual((await get(manager, `/commands/${approve.commandId}`)).response.value, approved.value);
+        assert.deepEqual((await submit(manager, approve)).json(), approved);
+        reject(await submit(manager, action(manager, 'restaurant.ticket.void.approve', barTicket.id, 3, managerReason)), 'RESTAURANT_TICKET_VOID_INVALID');
+
+        const current = await details(waiter, order.id);
+        const servedTicket = current.tickets.find((ticket: any) => ticket.id === kitchenTicket.id);
+        const voidedTicket = current.tickets.find((ticket: any) => ticket.id === barTicket.id);
+        assert.equal(servedTicket.status, 'SERVED');
+        assert.equal(servedTicket.stateActorName, 'Restaurant waiter');
+        assert.equal(voidedTicket.status, 'VOIDED');
+        assert.equal(voidedTicket.stateActorName, 'Restaurant manager');
+        assert.equal(voidedTicket.voidRequestReason, waiterReason);
+        assert.equal(voidedTicket.stateReason, managerReason);
+        assert.deepEqual(current.order, sourcesBefore.order);
+        assert.deepEqual(current.tickets.map(({ id, documentHash, snapshot }: any) => ({ id, documentHash, snapshot })),
+          sourcesBefore.tickets.map(({ id, documentHash, snapshot }: any) => ({ id, documentHash, snapshot })));
+        assert.deepEqual(await jobs(), jobsBefore, 'Ticket state changes leave the print queue and documents independent.');
+
+        const events = await db.pool.query(`SELECT event_version,previous_status,status,event_reason,command_id,actor_id,device_id
+          FROM restaurant.ticket_state_events WHERE ticket_id=$1 AND event_version>1 ORDER BY event_version`, [barTicket.id]);
+        assert.deepEqual(events.rows, [
+          { event_version: 2, previous_status: 'NEW', status: 'VOID_REQUESTED', event_reason: waiterReason, command_id: request.commandId, actor_id: waiter.userId, device_id: waiter.deviceId },
+          { event_version: 3, previous_status: 'VOID_REQUESTED', status: 'VOIDED', event_reason: managerReason, command_id: approve.commandId, actor_id: manager.userId, device_id: manager.deviceId },
+        ]);
+        const handoffEvent = await db.pool.query('SELECT command_id,actor_id,device_id FROM restaurant.ticket_state_events WHERE ticket_id=$1 AND status=$2', [kitchenTicket.id, 'SERVED']);
+        assert.deepEqual(handoffEvent.rows, [{ command_id: originalServe.commandId, actor_id: waiter.userId, device_id: waiter.deviceId }]);
+        firstTickets = current.tickets.filter((ticket: any) => ticket.fireRevision === 1);
+      });
       await t.test('draft-only cancellation frees labels and order history remains complete and searchable', async () => {
         const created = await save(waiter, 'restaurant.order.create', { tableId: null, serviceLabel: 'Takeaway review' });
         await save(second, 'restaurant.order.cancel', { orderId: created.orderId, reason: 'Guest changed plans before fire' }, { [`order:${created.orderId}`]: 1 });

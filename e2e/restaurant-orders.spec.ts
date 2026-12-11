@@ -18,17 +18,18 @@ function savedLine(q=quote(),id:string=randomUUID()):RestaurantOrderLine{return 
 function totals(order:RestaurantOrder){order.lineCount=order.lines.length;order.draftLineCount=order.lines.filter(line=>line.fireRevision===null).length;order.subtotalMinor=order.lines.reduce((sum,line)=>sum+line.lineSubtotalMinor,0);order.taxMinor=order.lines.reduce((sum,line)=>sum+line.lineTaxMinor,0);order.totalMinor=order.subtotalMinor+order.taxMinor;}
 function ticket(order:RestaurantOrder,station:RestaurantOrderStation,lines:RestaurantOrderLine[],batchId=randomUUID()):RestaurantOrderTicket{
   const id=randomUUID(),type=order.fireRevision===1?'NEW':'ADD_ON';
-  return {id,orderId:order.id,batchId,fireRevision:order.fireRevision,type,stationId:station.id,stationName:station.name,stationKind:station.kind,createdAt:stamp,documentHash:'a'.repeat(64),status:'NEW',stateVersion:1,stateChangedAt:stamp,stateActorName:'Order Waiter',snapshot:{schemaVersion:1,ticketId:id,batchId,orderId:order.id,fireRevision:order.fireRevision,type,station:structuredClone(station),tableId:order.tableId,tableName:order.tableName,serviceLabel:order.serviceLabel,orderInstructions:order.instructions,waiter:{id:userId,name:'Order Waiter'},firedBy:{id:userId,name:'Order Waiter'},deviceId,firedAt:stamp,originalBatchId:type==='NEW'?null:'00000000-0000-4000-8000-000000006411',lines:lines.map(line=>({lineId:line.id,productId:line.productId,sku:line.sku,name:line.name,itemKind:line.itemKind,baseUnit:line.baseUnit,quantity:line.quantity,preparationLabel:line.preparationLabel,preparationInstructions:line.preparationInstructions,modifiers:line.modifiers,instructions:line.instructions}))}};
+  return {id,orderId:order.id,batchId,fireRevision:order.fireRevision,type,stationId:station.id,stationName:station.name,stationKind:station.kind,createdAt:stamp,documentHash:'a'.repeat(64),status:'NEW',stateVersion:1,stateChangedAt:stamp,stateActorName:'Order Waiter',stateReason:'',voidRequestReason:'',snapshot:{schemaVersion:1,ticketId:id,batchId,orderId:order.id,fireRevision:order.fireRevision,type,station:structuredClone(station),tableId:order.tableId,tableName:order.tableName,serviceLabel:order.serviceLabel,orderInstructions:order.instructions,waiter:{id:userId,name:'Order Waiter'},firedBy:{id:userId,name:'Order Waiter'},deviceId,firedAt:stamp,originalBatchId:type==='NEW'?null:'00000000-0000-4000-8000-000000006411',lines:lines.map(line=>({lineId:line.id,productId:line.productId,sku:line.sku,name:line.name,itemKind:line.itemKind,baseUnit:line.baseUnit,quantity:line.quantity,preparationLabel:line.preparationLabel,preparationInstructions:line.preparationInstructions,modifiers:line.modifiers,instructions:line.instructions}))}};
 }
 
-async function connect(page:Page,role:'waiter'|'cook'='waiter'){
+async function connect(page:Page,role:'waiter'|'cook'|'manager'='waiter'){
   const config:RestaurantConfiguration={sections:[],tables:[{id:tableId,name:'Garden 4',sectionId:null,seats:4,active:true,version:1}],stations:[{...kitchen,active:true},{...bar,active:true}],menuRoutes:[],stationAssignments:[],devices:[],products:[],productPage:null,permissions:{manage:false,assignDevices:false},availability:{ordering:true,fire:true,kds:false,printing:true,roomCharge:false,recipeConsumption:false},limits:{sections:100,tables:500,stations:100,menuRoutes:2000}};
-  const state={orders:new Map<string,RestaurantOrder>(),menu:[quote(),quote(drinkId)],tickets:[] as RestaurantOrderTicket[],printJobs:[] as RestaurantPrintJob[],posts:[] as BackendCommand[],reads:[] as string[],results:new Map<string,Record<string,unknown>>(),loseType:'',incompleteFire:false,incompleteCancel:false,statusOverride:undefined as unknown,status404:false,readFailure:false,feedDenied:false,feedDeniedStatus:403 as 401|403,stationAccess:true,orderMore:false,menuMore:false,ticketMore:false,moreFailure:false,malformedDetail:'none' as 'none'|'missing-lines'|'foreign-ticket',
+  const state={role,orders:new Map<string,RestaurantOrder>(),menu:[quote(),quote(drinkId)],tickets:[] as RestaurantOrderTicket[],printJobs:[] as RestaurantPrintJob[],posts:[] as BackendCommand[],reads:[] as string[],results:new Map<string,Record<string,unknown>>(),loseType:'',incompleteFire:false,incompleteCancel:false,statusOverride:undefined as unknown,status404:false,readFailure:false,feedDenied:false,feedDeniedStatus:403 as 401|403,stationAccess:true,orderMore:false,menuMore:false,ticketMore:false,moreFailure:false,malformedDetail:'none' as 'none'|'missing-lines'|'foreign-ticket',
     orderOlder:emptyOrder(randomUUID(),'Older tab'),menuOlder:{...quote(drinkId),productId:randomUUID(),productName:'Older menu item'},detailGate:undefined as Promise<void>|undefined};
   const apply=(command:BackendCommand)=>{
     const p=command.payload;
     if(command.type==='restaurant.order.create'){const order=emptyOrder();order.serviceLabel=String(p.serviceLabel);order.tableId=p.tableId as string|null;order.tableName=order.tableId?'Garden 4':null;state.orders.set(order.id,order);}
     if(command.type==='restaurant.ticket.advance'){const ticket=state.tickets.find(row=>row.id===p.ticketId)!;ticket.status=String(p.toStatus) as RestaurantOrderTicket['status'];ticket.stateVersion++;ticket.stateChangedAt=new Date().toISOString();ticket.stateActorName='Order Cook';return {ticketId:ticket.id,status:ticket.status,version:ticket.stateVersion,changedAt:ticket.stateChangedAt};}
+    if(['restaurant.ticket.serve','restaurant.ticket.void.request','restaurant.ticket.void.approve'].includes(command.type)){const ticket=state.tickets.find(row=>row.id===p.ticketId)!;ticket.status=command.type==='restaurant.ticket.serve'?'SERVED':command.type==='restaurant.ticket.void.request'?'VOID_REQUESTED':'VOIDED';ticket.stateVersion++;ticket.stateChangedAt=new Date().toISOString();ticket.stateActorName=state.role==='manager'?'Order Manager':'Order Waiter';ticket.stateReason=command.type==='restaurant.ticket.void.approve'?String(p.reason):command.type==='restaurant.ticket.void.request'?String(p.reason):'';if(command.type==='restaurant.ticket.void.request')ticket.voidRequestReason=String(p.reason);return {ticketId:ticket.id,orderId:ticket.orderId,status:ticket.status,version:ticket.stateVersion,changedAt:ticket.stateChangedAt};}
     if(command.type==='restaurant.print.job.claim'){const job=state.printJobs.find(row=>row.id===p.jobId)!;if(job.status==='CLAIMED'&&job.claimExpiresAt&&Date.parse(job.claimExpiresAt)<=Date.now())job.version++;job.status='CLAIMED';job.version++;job.claimId=randomUUID();job.claimExpiresAt=new Date(Date.now()+300000).toISOString();job.claimedByName='Order Cook';return {jobId:job.id,claimId:job.claimId,status:'CLAIMED',version:job.version,leaseExpiresAt:job.claimExpiresAt};}
     if(command.type==='restaurant.print.job.confirm'){const job=state.printJobs.find(row=>row.id===p.jobId)!;job.status='OPERATOR_CONFIRMED';job.version++;job.claimId=null;job.claimExpiresAt=null;job.claimedByName=null;job.outcomeByName='Order Cook';job.outcomeAt=new Date().toISOString();job.failureReason=null;return {jobId:job.id,status:job.status,version:job.version,confirmedAt:job.outcomeAt,delivery:'OPERATOR_REPORTED'};}
     if(command.type==='restaurant.print.job.fail'){const job=state.printJobs.find(row=>row.id===p.jobId)!;job.status='FAILED';job.version++;job.claimId=null;job.claimExpiresAt=null;job.claimedByName=null;job.outcomeByName='Order Cook';job.outcomeAt=new Date().toISOString();job.failureReason=String(p.reason);return {jobId:job.id,status:job.status,version:job.version,failedAt:job.outcomeAt};}
@@ -51,7 +52,7 @@ async function connect(page:Page,role:'waiter'|'cook'='waiter'){
   const detail=(id:string)=>{const order=state.orders.get(id)!;const tickets=state.tickets.filter(row=>row.orderId===id);return {order,currentQuotes:state.menu.filter(q=>order.lines.some(line=>line.productId===q.productId&&line.fireRevision===null)),tickets:state.ticketMore?tickets.slice(0,1):tickets,ticketPage:history(tickets.length,state.ticketMore,state.ticketMore?'tickets-next':null)};};
   await page.route('**/api/v1/**',async route=>{
     const url=new URL(route.request().url()),path=url.pathname.replace('/api/v1','');state.reads.push(path+url.search);
-    if(path==='/auth/me')return route.fulfill({json:{user:{id:userId,name:role==='cook'?'Order Cook':'Order Waiter',email:'orders@example.invalid',role,permissions:['restaurant.view',...(role==='cook'?['restaurant.ticket.view','restaurant.ticket.work']:['restaurant.order.view','restaurant.order'])]},tenant:{id:tenantId,name:'Order browser business',currency:'KES',timeZone:'Africa/Nairobi',capabilities:['commerce','restaurant','inventory']},outlet:{id:outletId,name:'Dining outlet',timeZone:'Africa/Nairobi'},deviceId,csrfToken:'order-csrf'}});
+    if(path==='/auth/me'){const activeRole=state.role;return route.fulfill({json:{user:{id:userId,name:activeRole==='cook'?'Order Cook':activeRole==='manager'?'Order Manager':'Order Waiter',email:'orders@example.invalid',role:activeRole,permissions:['restaurant.view',...(activeRole==='cook'?['restaurant.ticket.view','restaurant.ticket.work']:['restaurant.order.view','restaurant.order',...(activeRole==='manager'?['restaurant.manage']:[])])]},tenant:{id:tenantId,name:'Order browser business',currency:'KES',timeZone:'Africa/Nairobi',capabilities:['commerce','restaurant','inventory']},outlet:{id:outletId,name:'Dining outlet',timeZone:'Africa/Nairobi'},deviceId,csrfToken:'order-csrf'}});}
     if(path==='/restaurant/configuration')return route.fulfill({json:{configuration:config}});
     if(state.readFailure&&route.request().method()==='GET'&&!path.startsWith('/commands/'))return route.fulfill({status:503,json:{error:{code:'INTERNAL_ERROR'}}});
     if(path==='/restaurant/menu')return route.fulfill({json:{menu:url.searchParams.has('after')||url.searchParams.has('q')?[state.menuOlder]:state.menu,page:history(state.menu.length+(state.menuMore?1:0),state.menuMore&&!url.searchParams.has('after')&&!url.searchParams.has('q'),state.menuMore&&!url.searchParams.has('after')&&!url.searchParams.has('q')?'menu-next':null)}});
@@ -75,8 +76,8 @@ async function connect(page:Page,role:'waiter'|'cook'='waiter'){
     if(path==='/commands'){
       const command=route.request().postDataJSON() as BackendCommand;state.posts.push(command);
       const current=state.orders.get(String(command.payload.orderId));
-      if(!state.results.has(command.commandId)&&current&&command.expectedVersions['order:'+current.id]!==current.version)return route.fulfill({json:{commandId:command.commandId,status:'CONFLICT',code:'VERSION_CONFLICT'}});
-      if(!state.results.has(command.commandId)&&command.type==='restaurant.ticket.advance'){const target=state.tickets.find(ticket=>ticket.id===command.payload.ticketId);if(target&&command.expectedVersions['ticket:'+target.id]!==target.stateVersion)return route.fulfill({json:{commandId:command.commandId,status:'CONFLICT',code:'VERSION_CONFLICT'}});}
+      if(!state.results.has(command.commandId)&&command.type.startsWith('restaurant.order.')&&current&&command.expectedVersions['order:'+current.id]!==current.version)return route.fulfill({json:{commandId:command.commandId,status:'CONFLICT',code:'VERSION_CONFLICT'}});
+      if(!state.results.has(command.commandId)&&['restaurant.ticket.advance','restaurant.ticket.serve','restaurant.ticket.void.request','restaurant.ticket.void.approve'].includes(command.type)){const target=state.tickets.find(ticket=>ticket.id===command.payload.ticketId);if(target&&command.expectedVersions['ticket:'+target.id]!==target.stateVersion)return route.fulfill({json:{commandId:command.commandId,status:'CONFLICT',code:'VERSION_CONFLICT'}});}
       if(!state.results.has(command.commandId))state.results.set(command.commandId,apply(command));
       if(state.loseType===command.type)return route.abort('failed');
       const value=state.incompleteFire&&command.type==='restaurant.order.fire'?{}:state.incompleteCancel&&command.type==='restaurant.order.cancel'?{...state.results.get(command.commandId),held:true}:state.results.get(command.commandId);
@@ -216,6 +217,80 @@ test('cook station advances durable ticket state and recovers the original comma
   const original=structuredClone(state.posts[0]);state.loseType='';await page.getByRole('button',{name:'Check original ticket action status',exact:true}).click();await expect(page.getByText('ACKNOWLEDGED',{exact:true})).toBeVisible();
   expect(state.posts.filter(command=>command.type==='restaurant.ticket.advance')).toEqual([original]);await page.getByRole('button',{name:'Start preparation',exact:true}).click();await expect(page.getByText('PREPARING',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Mark ready',exact:true}).click();await expect(page.getByText('READY',{exact:true})).toBeVisible();expect(state.posts.filter(command=>command.type==='restaurant.ticket.advance')).toHaveLength(3);
+});
+test('waiter recovers served handoff and manager approves a reasoned ticket void', async ({ page }) => {
+  const state = await connect(page);
+  await openService(page);
+  await create(page);
+  await page.getByRole('button', { name: 'Add menu item Lunch plate', exact: true }).click();
+  await page.getByRole('button', { name: 'Add menu item Fresh juice', exact: true }).click();
+  await save(page);
+  await expect(await fire(page)).toHaveCount(0);
+
+  const kitchenTicket = state.tickets.find(row => row.stationId === kitchen.id)!;
+  const barTicket = state.tickets.find(row => row.stationId === bar.id)!;
+  Object.assign(kitchenTicket, { status: 'READY', stateVersion: 4, stateChangedAt: stamp, stateActorName: 'Order Cook' });
+  const order = state.orders.get(kitchenTicket.orderId)!;
+  order.ownerId = randomUUID();
+  await page.getByRole('button', { name: 'Reload saved order', exact: true }).click();
+  const kitchenCard = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Hot kitchen', exact: true }) });
+  await expect(kitchenCard.getByText('READY', { exact: true })).toBeVisible();
+  await expect(kitchenCard.getByRole('button', { name: 'Confirm served to guest', exact: true })).toHaveCount(0);
+  order.ownerId = userId;
+  await page.getByRole('button', { name: 'Reload saved order', exact: true }).click();
+
+  const notes = page.getByLabel('Order notes', { exact: true });
+  const localNote = 'Keep unsaved order note during ticket recovery';
+  await notes.fill(localNote);
+  await kitchenCard.getByRole('button', { name: 'Confirm served to guest', exact: true }).click();
+  let dialog = page.getByRole('dialog', { name: 'Confirm served handoff', exact: true });
+  state.loseType = 'restaurant.ticket.serve';
+  await dialog.getByRole('button', { name: 'Confirm guest handoff', exact: true }).click();
+  const recovery = dialog.getByRole('button', { name: 'Check original ticket action status', exact: true });
+  await expect(recovery).toBeEnabled();
+  const original = structuredClone(state.posts.at(-1)!);
+  const result = state.results.get(original.commandId)!;
+  state.statusOverride = { commandId: original.commandId, status: 'CONFIRMED',
+    response: { commandId: original.commandId, status: 'CONFIRMED', value: { ...result, ticketId: randomUUID() } } };
+  await recovery.click();
+  await expect(recovery).toBeEnabled();
+  await expect.poll(async () => (await journal(page)).map(row => row.command)).toEqual([original]);
+  state.statusOverride = undefined;
+  state.loseType = '';
+  await recovery.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(kitchenCard.getByText('SERVED', { exact: true })).toBeVisible();
+  await expect.poll(() => journal(page)).toEqual([]);
+  await expect(notes).toHaveValue(localNote);
+  await notes.fill('');
+  await page.getByRole('button', { name: 'Save order draft', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Save order draft', exact: true })).toBeDisabled();
+
+  const barCard = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Service bar', exact: true }) });
+  await barCard.getByRole('button', { name: 'Request ticket void', exact: true }).click();
+  dialog = page.getByRole('dialog', { name: 'Request ticket void', exact: true });
+  await dialog.getByLabel('Reason for the request', { exact: true }).fill('Guest cancelled before preparation');
+  await dialog.getByRole('button', { name: 'Record void request', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(barCard.getByText('VOID REQUESTED', { exact: true })).toBeVisible();
+  await expect(barCard).toContainText('Guest cancelled before preparation');
+  await expect(barCard.getByRole('button', { name: 'Approve ticket void', exact: true })).toHaveCount(0);
+
+  state.role = 'manager';
+  await openService(page, 'Manager');
+  await page.getByRole('button', { name: 'Open order Garden tab', exact: true }).click();
+  await barCard.getByRole('button', { name: 'Approve ticket void', exact: true }).click();
+  dialog = page.getByRole('dialog', { name: 'Approve ticket void', exact: true });
+  await expect(dialog).toContainText('Waiter reason: Guest cancelled before preparation');
+  await dialog.getByLabel('Manager approval note', { exact: true }).fill('Approved after checking with the bar');
+  await dialog.getByRole('button', { name: 'Approve void request', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(barCard.getByText('VOIDED', { exact: true })).toBeVisible();
+  await expect(barCard).toContainText('Approved after checking with the bar');
+  expect(kitchenTicket.status).toBe('SERVED');
+  expect(barTicket.status).toBe('VOIDED');
+  expect(state.posts.filter(command => command.type.startsWith('restaurant.ticket.')).map(command => command.type))
+    .toEqual(['restaurant.ticket.serve', 'restaurant.ticket.void.request', 'restaurant.ticket.void.approve']);
 });
 test('cook printer queue claims an immutable 80 mm ticket and records operator-reported output',async({page})=>{
   const state=await connect(page,'cook'),order=emptyOrder();order.status='FIRED';order.fireRevision=1;order.lines=[savedLine()];order.lines[0].fireRevision=1;totals(order);

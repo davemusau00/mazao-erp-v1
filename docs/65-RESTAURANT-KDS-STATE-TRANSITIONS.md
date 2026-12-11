@@ -31,9 +31,9 @@ stale or competing device from advancing the same ticket twice.
 - Durable station print jobs, an 80 mm browser document and operator-reported
   outcomes are implemented separately in [P03](66-RESTAURANT-PRINT-QUEUE.md).
   They do not verify physical printer delivery; device acceptance remains
-  pending. `READY` does not mean served. `SERVED`, cancellation/void,
-  transfer/split and settlement remain unsupported. The restaurant/KDS
-  availability gate remains closed until its full acceptance boundary passes.
+  pending. The [ticket handoff slice](67-RESTAURANT-TICKET-HANDOFF.md) adds
+  waiter-confirmed service and manager-approved voids. Transfer, split tender
+  and settlement still require separate implementation and acceptance.
 
 ## Changed files
 
@@ -88,9 +88,8 @@ unavailable, so this correction still requires a green hosted rerun.
 
 ## Next dependencies
 
-1. P1.4 continuation: out-of-stock/hold/cancel approval states, waiter-ready
-   visibility, served handoff, reconnect/event history and role adversarial
-   acceptance.
+1. P1.4 continuation: out-of-stock and hold states, a complete operator
+   event-history view and their reconnect and role acceptance.
 2. P1 settlement and P2: use the saved order/line identities for exactly-once
    payment or an authorized checked-in guest-folio charge, followed by checkout
    and source reconciliation.

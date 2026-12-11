@@ -77,3 +77,23 @@ test('kitchen state commands are online-only, server-versioned and restricted to
   for(const role of ['waiter','cashier','accountant','storekeeper'])assert.throws(()=>requireCommandAuthority({role,capabilities:['commerce','restaurant']} as ApiSession,command.type),error=>error instanceof DomainError&&error.code==='FORBIDDEN');
   for(const capabilities of [['commerce'],['restaurant'],[]])assert.throws(()=>requireCommandAuthority({role:'cook',capabilities} as ApiSession,command.type),error=>error instanceof DomainError&&error.code==='CAPABILITY_DISABLED');
 });
+
+test('served handoff and reasoned void commands have scoped waiter and manager authority',()=>{
+  const ticketId=randomUUID(),base={protocolVersion:1 as const,commandId:randomUUID(),deviceId:randomUUID(),occurredAt:'2026-10-30T11:00:00Z',expectedVersions:{['ticket:'+ticketId]:4}};
+  const examples=[
+    {type:'restaurant.ticket.serve',payload:{orderId,ticketId},value:{ticketId,orderId,version:5,status:'SERVED',changedAt:'2026-10-30T11:01:00.000Z'},roles:['admin','owner','manager','waiter'],denied:['cook','bartender','cashier']},
+    {type:'restaurant.ticket.void.request',payload:{orderId,ticketId,reason:'Guest cancelled before preparation'},value:{ticketId,orderId,version:5,status:'VOID_REQUESTED',changedAt:'2026-10-30T11:01:00.000Z'},roles:['admin','owner','manager','waiter'],denied:['cook','bartender','cashier']},
+    {type:'restaurant.ticket.void.approve',payload:{orderId,ticketId,reason:'Approved after station confirmation'},value:{ticketId,orderId,version:5,status:'VOIDED',changedAt:'2026-10-30T11:01:00.000Z'},roles:['admin','owner','manager'],denied:['waiter','cook','bartender','cashier']},
+  ];
+  for(const example of examples){
+    const command={...base,commandId:randomUUID(),type:example.type,payload:example.payload};
+    validateCommandPayload(command);assertContract(command,COMMAND_CATALOGUE[example.type].inputSchema);assertContract(example.value,COMMAND_CATALOGUE[example.type].outputSchema);
+    assert.equal(COMMAND_CATALOGUE[example.type].offlineMode,'ONLINE_ONLY');
+    assert.ok(!COMMAND_CATALOGUE[example.type].effects.some(effect=>['stock','journal','sale','payment','folio'].includes(effect)));
+    for(const role of example.roles)assert.doesNotThrow(()=>requireCommandAuthority({role,capabilities:['commerce','restaurant']} as ApiSession,example.type));
+    for(const role of example.denied)assert.throws(()=>requireCommandAuthority({role,capabilities:['commerce','restaurant']} as ApiSession,example.type),error=>error instanceof DomainError&&error.code==='FORBIDDEN');
+    for(const capabilities of [['commerce'],['restaurant'],[]])assert.throws(()=>requireCommandAuthority({role:example.roles[0],capabilities} as ApiSession,example.type),error=>error instanceof DomainError&&error.code==='CAPABILITY_DISABLED');
+    if(example.type!=='restaurant.ticket.serve')rejected(()=>validateCommandPayload({...command,payload:{...example.payload,reason:'  '}}));
+    for(const bad of [{...example.value,ticketId:'bad'},{...example.value,version:0},{...example.value,status:'NOT_A_STATUS'},{...example.value,orderId:'bad'}])rejected(()=>assertContract(bad,COMMAND_CATALOGUE[example.type].outputSchema));
+  }
+});

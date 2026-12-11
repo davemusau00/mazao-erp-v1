@@ -92,6 +92,17 @@ if(!sourceUrl) {
         const checksum=createHash('sha256').update(readFileSync(new URL('../migrations/034_restaurant_print_queue.sql',import.meta.url))).digest('hex');
         assert.equal((await client!.query("SELECT checksum FROM system.schema_migrations WHERE version='034_restaurant_print_queue'")).rows[0].checksum,checksum);
       });
+      await t.test('035 adds append-only handoff and manager void states without changing ticket documents',async()=>{
+        const ticketId=(await client!.query('SELECT id FROM restaurant.tickets LIMIT 1')).rows[0].id;
+        const original=(await client!.query('SELECT document_hash,snapshot FROM restaurant.tickets WHERE id=$1',[ticketId])).rows[0];
+        const applied=migrate('035_restaurant_ticket_handoff');assert.match(applied,/Applied 035_restaurant_ticket_handoff/);
+        assert.deepEqual((await client!.query('SELECT event_version,status,event_reason FROM restaurant.ticket_state_events WHERE ticket_id=$1',[ticketId])).rows,[{event_version:1,status:'NEW',event_reason:''}]);
+        assert.deepEqual((await client!.query('SELECT document_hash,snapshot FROM restaurant.tickets WHERE id=$1',[ticketId])).rows[0],original);
+        const rerun=migrate('035_restaurant_ticket_handoff');assert.equal((rerun.match(/already applied; checksum matches/g)??[]).length,35);
+        const checksum=createHash('sha256').update(readFileSync(new URL('../migrations/035_restaurant_ticket_handoff.sql',import.meta.url))).digest('hex');
+        assert.equal((await client!.query("SELECT checksum FROM system.schema_migrations WHERE version='035_restaurant_ticket_handoff'")).rows[0].checksum,checksum);
+        await assert.rejects(client!.query("UPDATE restaurant.ticket_state_events SET event_reason='changed' WHERE ticket_id=$1",[ticketId]),{code:'23514'});
+      });
       await t.test('new source table references cannot cross the upgraded outlet boundary',async()=>{
         const beforeScopeAttack=await snapshot();
         const otherDevice=randomUUID();

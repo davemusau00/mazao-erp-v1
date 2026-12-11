@@ -114,3 +114,19 @@ test('kitchen ticket recovery requires the same ticket and the next preparation 
   assert.equal(check(value)&&isTerminalCommandStatus({commandId,status:'CONFIRMED',response:{commandId,status:'CONFIRMED',value}},commandId,'restaurant.ticket.advance',payload,versions),true);
   assert.equal(isTerminalCommandStatus({commandId,status:'CONFIRMED',response:{commandId,status:'CONFIRMED',value:{...value,version:4}}},commandId,'restaurant.ticket.advance',payload,versions),false);
 });
+
+test('served handoff and void recovery require the exact original ticket, order, version, and terminal state',()=>{
+  const commandId=randomUUID(),ticketId=randomUUID(),orderId=randomUUID(),versions={['ticket:'+ticketId]:4};
+  const cases=[
+    ['restaurant.ticket.serve',{ticketId,orderId},{ticketId,orderId,version:5,status:'SERVED',changedAt:'2026-10-31T11:23:46.938Z'}],
+    ['restaurant.ticket.void.request',{ticketId,orderId,reason:'Guest cancelled before preparation'},{ticketId,orderId,version:5,status:'VOID_REQUESTED',changedAt:'2026-10-31T11:23:46.938Z'}],
+    ['restaurant.ticket.void.approve',{ticketId,orderId,reason:'Manager approved the request'},{ticketId,orderId,version:5,status:'VOIDED',changedAt:'2026-10-31T11:23:46.938Z'}],
+  ] as const;
+  for(const [type,payload,value] of cases){
+    const check=(candidate:Record<string,unknown>)=>isTerminalOutcome({commandId,status:'CONFIRMED',value:candidate},commandId,type,payload,versions);
+    assert.equal(check(value),true);
+    for(const candidate of [{},{...value,ticketId:randomUUID()},{...value,orderId:randomUUID()},{...value,version:4},{...value,version:6},{...value,status:'READY'},{...value,changedAt:'not-a-date'}])assert.equal(check(candidate),false);
+    assert.equal(isTerminalCommandStatus({commandId,status:'CONFIRMED',response:{commandId,status:'CONFIRMED',value}},commandId,type,payload,versions),true);
+    assert.equal(isTerminalCommandStatus({commandId,status:'CONFIRMED',response:{commandId,status:'CONFIRMED',value:{...value,version:6}}},commandId,type,payload,versions),false);
+  }
+});
