@@ -230,10 +230,45 @@ test('cook printer queue claims an immutable 80 mm ticket and records operator-r
   await row.getByRole('button',{name:'Create clearly marked reprint copy'}).click();await expect.poll(()=>state.printJobs.find(item=>item.jobType==='COPY')).toBeTruthy();const copy=state.printJobs.find(item=>item.jobType==='COPY')!;expect(copy.copyNumber).toBe(1);const copyRow=page.getByTestId('restaurant-print-job-'+copy.id);await expect(copyRow.getByText('Copy 1')).toBeVisible();
   await copyRow.getByRole('button',{name:'Claim print job'}).click();await expect(copyRow.getByText('Print attempt in progress')).toBeVisible();await copyRow.getByRole('button',{name:'Prepare 80 mm ticket'}).click();await page.emulateMedia({media:'print'});await expect(page.getByTestId('restaurant-print-document')).toContainText('REPRINT COPY 1');await page.emulateMedia({media:'screen'});await copyRow.getByRole('button',{name:'Open 80 mm print dialog'}).click();await copyRow.getByLabel('Failure reason').fill('Paper jam');await copyRow.getByRole('button',{name:'Report print failure'}).click();await expect(copyRow.getByText('Print failure reported')).toBeVisible();await expect(copyRow.getByText('Reported by Order Cook · Reason: Paper jam')).toBeVisible();
 });
-test('cook can reclaim an expired print lease from the station queue',async({page})=>{
+test('print command recovery retains the original claim and a stale feed blocks the dialog',async({page})=>{
+  const state=await connect(page,'cook');
+  await page.addInitScript(()=>{window.print=()=>{document.documentElement.dataset.printOpened='true';};});
+  const order=emptyOrder();order.fireRevision=1;order.status='FIRED';order.lines=[savedLine()];totals(order);
+  const saved=ticket(order,kitchen,order.lines);
+  const job:RestaurantPrintJob={id:randomUUID(),ticketId:saved.id,orderId:saved.orderId,stationId:kitchen.id,jobType:'NEW',copyNumber:0,sourceJobId:null,documentHash:saved.documentHash,status:'QUEUED',version:1,claimId:null,claimExpiresAt:null,claimedByName:null,outcomeByName:null,outcomeAt:null,failureReason:null,createdByName:'Order Waiter',createdAt:stamp,updatedAt:stamp,documentSnapshot:saved.snapshot};
+  state.tickets=[saved];state.printJobs=[job];state.loseType='restaurant.print.job.claim';
+  await openService(page,'Cook');
+  const row=page.getByTestId('restaurant-print-job-'+job.id);
+  await row.getByRole('button',{name:'Claim print job'}).click();
+  const check=page.getByRole('button',{name:'Check original printer action status'});
+  await expect(check).toBeEnabled();
+  const original=state.posts[0];
+  expect((await journal(page)).map(record=>record.command)).toEqual([original]);
+  state.status404=true;
+  await check.click();
+  await expect.poll(()=>state.reads.filter(path=>path==='/commands/'+original.commandId).length).toBe(1);
+  await expect(check).toBeVisible();
+  expect((await journal(page)).map(record=>record.command)).toEqual([original]);
+  state.status404=false;
+  await check.click();
+  await expect(check).toHaveCount(0);
+  expect(await journal(page)).toEqual([]);
+  const prepare=row.getByRole('button',{name:'Prepare 80 mm ticket'});
+  await prepare.click();
+  const dialog=row.getByRole('button',{name:'Open 80 mm print dialog'});
+  await expect(dialog).toBeEnabled();
+  state.readFailure=true;
+  await page.getByRole('button',{name:'Refresh print queue'}).click();
+  await expect(page.getByText('The print queue is stale.',{exact:false})).toBeVisible();
+  await expect(dialog).toBeDisabled();
+  await expect(page.locator('html')).not.toHaveAttribute('data-print-opened');
+  expect(state.posts).toEqual([original]);
+});
+
+test('cook can reclaim their own expired print lease from the station queue',async({page})=>{
   const state=await connect(page,'cook'),order=emptyOrder();order.status='FIRED';order.fireRevision=1;order.lines=[savedLine()];order.lines[0].fireRevision=1;totals(order);
-  const saved=ticket(order,kitchen,order.lines),job:RestaurantPrintJob={id:randomUUID(),ticketId:saved.id,orderId:saved.orderId,stationId:kitchen.id,jobType:'NEW',copyNumber:0,sourceJobId:null,documentHash:saved.documentHash,status:'CLAIMED',version:2,claimId:null,claimExpiresAt:new Date(Date.now()-60_000).toISOString(),claimedByName:'Former cook',outcomeByName:null,outcomeAt:null,failureReason:null,createdByName:'Order Waiter',createdAt:stamp,updatedAt:stamp,documentSnapshot:saved.snapshot};state.tickets=[saved];state.printJobs=[job];
-  await openService(page,'Cook');const row=page.getByTestId('restaurant-print-job-'+job.id);await expect(row.getByText('Former cook has this short print lease')).toBeVisible();await row.getByRole('button',{name:'Try to claim or reclaim print job'}).click();
+  const saved=ticket(order,kitchen,order.lines),job:RestaurantPrintJob={id:randomUUID(),ticketId:saved.id,orderId:saved.orderId,stationId:kitchen.id,jobType:'NEW',copyNumber:0,sourceJobId:null,documentHash:saved.documentHash,status:'CLAIMED',version:2,claimId:randomUUID(),claimExpiresAt:new Date(Date.now()-60_000).toISOString(),claimedByName:null,outcomeByName:null,outcomeAt:null,failureReason:null,createdByName:'Order Waiter',createdAt:stamp,updatedAt:stamp,documentSnapshot:saved.snapshot};state.tickets=[saved];state.printJobs=[job];
+  await openService(page,'Cook');const row=page.getByTestId('restaurant-print-job-'+job.id);await expect(row.getByText('Your previous print lease expired.',{exact:false})).toBeVisible();await expect(row.getByRole('button',{name:'Prepare 80 mm ticket'})).toHaveCount(0);await row.getByRole('button',{name:'Try to claim or reclaim print job'}).click();
   await expect(row.getByRole('button',{name:'Prepare 80 mm ticket'})).toBeVisible();expect(job.version).toBe(4);expect(state.posts.map(command=>command.type)).toEqual(['restaurant.print.job.claim']);
 });
 test('cook station actions stop offline and revoked logical device access is rechecked on refresh',async({page,context})=>{

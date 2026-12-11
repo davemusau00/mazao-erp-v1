@@ -3,13 +3,9 @@
 ## Historical shared-host snapshot — 14 October 2026
 
 The host inventory below records the environment observed on 14 October 2026;
-it is not a current production release record. On 22 November 2026 the owner
-identified `38.247.142.209` as the correct VPS address and reported that Country
-at `country.mazaoyako.co.ke` is behind Yako at `mazaoyako.co.ke`. The current
-SSH host identity, DNS routing, and release/database state for either hostname
-have not been reverified. Use the current per-deployment release record before
-any production work; do not treat this historical snapshot as authorization to
-connect or deploy.
+See the [separate deployment baselines](MAZAO_ERP_FULL_FUNCTIONALITY_SAAS_OFFLINE_MASTER_PLAN_2026-11-08.md#separate-deployment-baselines)
+for the dated inspection of Country and Yako on `38.247.142.209`.
+Verify each current runtime identity and ledger before release preparation.
 
 Read-only inventory was performed on 14 October 2026 before installing Mazao.
 
@@ -29,9 +25,11 @@ The existing host contains independent ServOS projects (serveos-prod, serveos-ne
 
 Ports 80, 443, and 22 are in use. Host loopback ports 3000, 3001, 3101–3104, 3202, and 3203 are also in use. PostgreSQL containers publish no host listener on 5432. Mazao uses only 127.0.0.1:4101 for its API, with PostgreSQL private to its own Docker network.
 
-## Mazao topology
+## Historical Country topology
 
-The canonical application origin is https://mazao.davemusau.co.ke. The PWA calls relative /api/v1 URLs, so Nginx serves the static PWA and proxies that path to the API at 127.0.0.1:4101. This keeps browser requests same-origin and matches the API's current origin checks. mazaoapi.davemusau.co.ke is DNS-resolved but unused in this deployment; do not add a second API vhost until the client and API explicitly support cross-origin requests.
+The original configuration below used https://mazao.davemusau.co.ke. Country
+now serves users at `country.mazaoyako.co.ke`. Verify the live Country origin,
+aliases and proxy configuration before adapting the original activation steps. The PWA calls relative /api/v1 URLs, so Nginx serves the static PWA and proxies that path to the API at 127.0.0.1:4101. This keeps browser requests same-origin and matches the API's current origin checks. mazaoapi.davemusau.co.ke is DNS-resolved but unused in this deployment; do not add a second API vhost until the client and API explicitly support cross-origin requests.
 
 Production builds require an authenticated server session. A missing session shows the sign-in screen; a failed session lookup offers retry without a demo fallback. Sign-out and rejected/expired sessions return to sign-in. Browser password-manager values are read directly from the form controls. Every build, including the local Vite server, now requires a server session. There is no VITE_ALLOW_LOCAL_PREVIEW escape. The entry graph excludes archived preview workspaces and browser financial storage.
 

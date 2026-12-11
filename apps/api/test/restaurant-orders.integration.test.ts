@@ -150,15 +150,25 @@ if (!process.env.TEST_DATABASE_URL) {
         reject(await app.inject({url:`/api/v1/restaurant/stations/${kitchen}/print-jobs`,headers:other.headers}),'FORBIDDEN');
         reject(await submit(waiter,envelope(waiter,'restaurant.print.job.copy',{ticketId:kitchenTicket.id})),'FORBIDDEN');
 
-        const claim=envelope(cook,'restaurant.print.job.claim',{jobId:original.id},{[`printJob:${original.id}`]:1});
-        const claimed=await submit(cook,claim);assert.equal(claimed.json().status,'CONFIRMED',claimed.body);assert.equal(claimed.json().value.status,'CLAIMED');assert.equal(claimed.json().value.version,2);
-        assert.deepEqual((await submit(cook,claim)).json(),claimed.json(),'A lost claim response must recover its original claim id.');
-        reject(await submit(admin,envelope(admin,'restaurant.print.job.claim',{jobId:original.id},{[`printJob:${original.id}`]:2})),'RESTAURANT_PRINT_JOB_CLAIMED');
-        reject(await submit(admin,envelope(admin,'restaurant.print.job.confirm',{jobId:original.id,claimId:claimed.json().value.claimId},{[`printJob:${original.id}`]:2})),'FORBIDDEN');
-        const confirm=envelope(cook,'restaurant.print.job.confirm',{jobId:original.id,claimId:claimed.json().value.claimId},{[`printJob:${original.id}`]:2});
-        const confirmed=await submit(cook,confirm);assert.equal(confirmed.json().status,'CONFIRMED',confirmed.body);assert.equal(confirmed.json().value.status,'OPERATOR_CONFIRMED');assert.equal(confirmed.json().value.delivery,'OPERATOR_REPORTED');
-        assert.deepEqual((await submit(cook,confirm)).json(),confirmed.json());assert.equal((await get(cook,`/restaurant/stations/${kitchen}/print-jobs`)).pendingCount,0);
-        const confirmedRow=(await get(cook,`/restaurant/stations/${kitchen}/print-jobs`)).jobs.find((row:any)=>row.id===original.id);assert.equal(confirmedRow.outcomeByName,'Restaurant cook');assert.ok(confirmedRow.outcomeAt);assert.equal(confirmedRow.failureReason,null);
+        const claimActors=[cook,admin];
+        const claimCommands=claimActors.map(actor=>envelope(actor,'restaurant.print.job.claim',{jobId:original.id},{[`printJob:${original.id}`]:1}));
+        const claimResponses=await Promise.all(claimActors.map((actor,index)=>submit(actor,claimCommands[index])));
+        const claimWinner=claimResponses.findIndex(response=>response.json().status==='CONFIRMED');
+        assert.notEqual(claimWinner,-1);
+        assert.equal(claimResponses.filter(response=>response.json().status==='CONFIRMED').length,1);
+        reject(claimResponses[1-claimWinner],'VERSION_CONFLICT');
+        const claimActor=claimActors[claimWinner];
+        const otherActor=claimActors[1-claimWinner];
+        const originalClaim=claimResponses[claimWinner].json();
+        const releaseJob=originalClaim.value;
+        assert.equal(releaseJob.status,'CLAIMED');assert.equal(releaseJob.version,2);
+        assert.deepEqual((await submit(claimActor,claimCommands[claimWinner])).json(),originalClaim,'A lost claim response must recover its original claim id.');
+        reject(await submit(otherActor,envelope(otherActor,'restaurant.print.job.claim',{jobId:original.id},{[`printJob:${original.id}`]:2})),'RESTAURANT_PRINT_JOB_CLAIMED');
+        reject(await submit(otherActor,envelope(otherActor,'restaurant.print.job.confirm',{jobId:original.id,claimId:releaseJob.claimId},{[`printJob:${original.id}`]:2})),'FORBIDDEN');
+        const confirm=envelope(claimActor,'restaurant.print.job.confirm',{jobId:original.id,claimId:releaseJob.claimId},{[`printJob:${original.id}`]:2});
+        const confirmed=await submit(claimActor,confirm);assert.equal(confirmed.json().status,'CONFIRMED',confirmed.body);assert.equal(confirmed.json().value.status,'OPERATOR_CONFIRMED');assert.equal(confirmed.json().value.delivery,'OPERATOR_REPORTED');
+        assert.deepEqual((await submit(claimActor,confirm)).json(),confirmed.json());assert.equal((await get(cook,`/restaurant/stations/${kitchen}/print-jobs`)).pendingCount,0);
+        const confirmedRow=(await get(cook,`/restaurant/stations/${kitchen}/print-jobs`)).jobs.find((row:any)=>row.id===original.id);assert.equal(confirmedRow.outcomeByName,claimWinner===0?'Restaurant cook':'Restaurant admin');assert.ok(confirmedRow.outcomeAt);assert.equal(confirmedRow.failureReason,null);
 
         const copy=envelope(cook,'restaurant.print.job.copy',{ticketId:kitchenTicket.id});
         const copied=await submit(cook,copy);assert.equal(copied.json().status,'CONFIRMED',copied.body);assert.equal(copied.json().value.copyNumber,1);assert.equal(copied.json().value.status,'QUEUED');
