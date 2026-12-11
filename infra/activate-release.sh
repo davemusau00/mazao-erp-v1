@@ -33,12 +33,12 @@ mkdir -p "incoming/api-$release" backups
 unzip -o "$api_zip" -d "incoming/api-$release"
 docker load -i "incoming/api-$release/mazao-api-image.tar"
 test "$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$release"
+verified_image_id=$(docker image inspect "$image" --format '{{.Id}}')
+[[ $verified_image_id =~ ^sha256:[a-f0-9]{64}$ ]]
 if [[ ${MAZAO_UPGRADE_ONLY:-0} == 1 ]]; then
-  # Verify package filesystem identity, then pin the ID used by this Docker engine.
-  test "$(docker image inspect "$image" --format '{{json .RootFS.Layers}}')" = "${MAZAO_EXPECTED_API_ROOTFS:?candidate API root filesystem required}"
-  test "$(docker image inspect "$image" --format '{{.Os}}/{{.Architecture}}')" = linux/amd64
-  verified_image_id=$(docker image inspect "$image" --format '{{.Id}}')
-  [[ $verified_image_id =~ ^sha256:[a-f0-9]{64}$ ]]
+  test "$(docker image inspect "$verified_image_id" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$release"
+  test "$(docker image inspect "$verified_image_id" --format '{{json .RootFS.Layers}}')" = "${MAZAO_EXPECTED_API_ROOTFS:?candidate API root filesystem required}"
+  test "$(docker image inspect "$verified_image_id" --format '{{.Os}}/{{.Architecture}}')" = linux/amd64
 fi
 sudo -n install -d -m 755 "$stage"
 sudo -n tar -xzf "$pwa_tar" -C "$stage"
@@ -52,6 +52,13 @@ previous_static=$(readlink /var/www/mazao/current)
 [[ $previous_static == /var/www/mazao/releases/* ]]
 printf '%s\n' "$previous_static" > "backups/pwa-before-$release"
 compose() { docker compose --project-name mazao --env-file /srv/mazao/.env -f /srv/mazao/compose.yml "$@"; }
+compose_pinned() {
+  local api_id=$1
+  shift
+  local override
+  printf -v override 'services:\n  api:\n    image: "%s"\n    pull_policy: never\n' "$api_id"
+  compose -f - "$@" <<< "$override"
+}
 existing_db=$(compose ps --status running -q db)
 test -n "$existing_db"
 db_identity=$(docker inspect "$existing_db" --format '{{.Id}} {{.State.Health.Status}}')
@@ -60,6 +67,11 @@ if [[ ${MAZAO_UPGRADE_ONLY:-0} == 1 ]]; then
   [[ $db_identity == "${MAZAO_EXPECTED_DB_CONTAINER:?database container ID required} healthy" ]]
 fi
 previous_image_id=$(docker inspect mazao-api-1 --format '{{.Image}}')
+[[ $previous_image_id =~ ^sha256:[a-f0-9]{64}$ ]]
+if [[ ${MAZAO_UPGRADE_ONLY:-0} == 1 ]]; then
+  test "$previous_image_id" = "${MAZAO_EXPECTED_PREVIOUS_API_IMAGE:?prior API image ID required}"
+fi
+test "$(docker image inspect "$previous_image_id" --format '{{.Id}}')" = "$previous_image_id"
 rollback() {
   trap - ERR
   if [[ ${MAZAO_UPGRADE_RECOVERY_MODE:-} == forward-recovery && ${migration_attempted:-0} == 1 ]]; then
@@ -70,7 +82,7 @@ rollback() {
   echo 'Activation failed; restoring the previous Mazao API/static release without reversing migrations.' >&2
   rollback_api_status=1
   if cp "backups/env-before-$release" .env; then
-    compose up -d --no-deps --wait --wait-timeout 120 api
+    compose_pinned "$previous_image_id" up -d --no-deps --no-build --pull never --wait --wait-timeout 120 api
     rollback_api_status=$?
   fi
   rollback_static_status=0
@@ -95,13 +107,10 @@ sed -i "s|^MAZAO_API_IMAGE=.*|MAZAO_API_IMAGE=$image|" .env
 compose config --quiet
 test "$(compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["api"]["image"])')" = "$image"
 migration_attempted=1
-compose run -T --rm --no-deps api bun apps/api/src/migration.ts
-compose run -T --rm --no-deps api bun apps/api/src/migration.ts
-compose up -d --no-deps --wait --wait-timeout 120 api
-test "$(docker inspect mazao-api-1 --format '{{.Config.Image}}')" = "$image"
-if [[ ${MAZAO_UPGRADE_ONLY:-0} == 1 ]]; then
-  test "$(docker inspect mazao-api-1 --format '{{.Image}}')" = "$verified_image_id"
-fi
+compose_pinned "$verified_image_id" run -T --interactive=false --rm --no-deps --pull never api bun apps/api/src/migration.ts
+compose_pinned "$verified_image_id" run -T --interactive=false --rm --no-deps --pull never api bun apps/api/src/migration.ts
+compose_pinned "$verified_image_id" up -d --no-deps --no-build --pull never --wait --wait-timeout 120 api
+test "$(docker inspect mazao-api-1 --format '{{.Image}}')" = "$verified_image_id"
 curl --fail --silent --show-error http://127.0.0.1:4101/api/v1/health/ready
 sudo -n ln -s "$destination" "/var/www/mazao/current.$release.next"
 sudo -n mv -Tf "/var/www/mazao/current.$release.next" /var/www/mazao/current

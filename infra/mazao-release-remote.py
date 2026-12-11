@@ -25,6 +25,9 @@ if not isinstance(layers, list) or not layers or any(
 ):
     raise SystemExit("Invalid expected API root filesystem digests.")
 sha, nonce = args["commitSha"], args["stagingNonce"]
+previous_image_id = args["expectedPreviousApiImageId"]
+if not re.fullmatch(r"sha256:[a-f0-9]{64}", previous_image_id):
+    raise SystemExit("Invalid previous API image ID.")
 for value, length in ((sha, 40), (nonce, 32), *(
     (args[key], 64) for key in ("apiSha256", "pwaSha256", "activationScriptSha256",
                                "expectedDatabaseContainer", "expectedApiContainer", "expectedComposeSha256",
@@ -86,6 +89,11 @@ def validate_target():
             raise RuntimeError(f"Existing {service} container must be healthy.")
     if db["Id"] != args["expectedDatabaseContainer"] or api["Id"] != args["expectedApiContainer"]:
         raise RuntimeError("API or database container changed after inspection.")
+    if api["Image"] != previous_image_id:
+        raise RuntimeError("Running API image ID differs from the final baseline.")
+    if capture(docker + ["image", "inspect", previous_image_id, "--format", "{{.Id}}"],
+               "Previous API image inspection") != previous_image_id:
+        raise RuntimeError("The previous API image cannot be resolved by its immutable ID.")
     mounts = [m for m in db["Mounts"] if m["Destination"] == "/var/lib/postgresql/data"]
     if (len(mounts) != 1 or mounts[0].get("Type") != "volume" or mounts[0].get("Name") != f"{project}-postgres-data"
         or db["HostConfig"].get("PortBindings")):
@@ -114,7 +122,8 @@ exec psql -X -qAt -F '|' -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB
     live_db_env = dict(item.split("=", 1) for item in db["Config"]["Env"] if "=" in item)
     live_api_env = dict(item.split("=", 1) for item in api["Config"]["Env"] if "=" in item)
     candidate_ports = candidate_api.get("ports", [])
-    if (candidate_api["image"] != api["Config"]["Image"] or len(candidate_ports) != 1 or
+    expected_tag = f"ghcr.io/davemusau00/mazao-erp-v1/api:{api['Config']['Labels']['org.opencontainers.image.revision']}"
+    if (candidate_api["image"] != expected_tag or len(candidate_ports) != 1 or
         candidate_ports[0].get("host_ip") != "127.0.0.1" or str(candidate_ports[0].get("published")) != str(port) or
         candidate_ports[0].get("target") != 4101 or candidate_ports[0].get("protocol", "tcp") != "tcp"):
         raise RuntimeError("Candidate Compose image or API binding differs from the current deployment configuration.")
@@ -152,7 +161,8 @@ exec psql -X -qAt -F '|' -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB
         active_key = environment.get("GUEST_IDENTITY_ACTIVE_KEY")
         if not isinstance(guest_keys, dict) or not guest_keys or active_key not in guest_keys:
             raise ValueError()
-        if any(not isinstance(key, str) or re.fullmatch(r"[a-fA-F0-9]{64}", key) is None for key in guest_keys.values()):
+        if any(re.fullmatch(r"[-A-Za-z0-9_]{1,40}", version) is None or not isinstance(key, str)
+               or re.fullmatch(r"[a-fA-F0-9]{64}", key) is None for version, key in guest_keys.items()):
             raise ValueError()
     except (TypeError, ValueError):
         raise RuntimeError("The reviewed Compose configuration needs recoverable guest identity keys.") from None
@@ -197,6 +207,7 @@ else:
             raise
         env = {**os.environ, "MAZAO_UPGRADE_ONLY": "1",
                "MAZAO_EXPECTED_DB_CONTAINER": args["expectedDatabaseContainer"],
+               "MAZAO_EXPECTED_PREVIOUS_API_IMAGE": previous_image_id,
                "MAZAO_EXPECTED_API_ROOTFS": json.dumps(layers, separators=(",", ":")),
                "MAZAO_UPGRADE_RECOVERY_MODE": args["recoveryMode"]}
         result = subprocess.run(["bash", str(script), sha, args["apiSha256"], args["pwaSha256"]], cwd=root, env=env, pass_fds=(lock.fileno(),))

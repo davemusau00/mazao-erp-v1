@@ -1,5 +1,16 @@
 Set-StrictMode -Version Latest
 
+function ConvertFrom-MazaoJson {
+    param([Parameter(Mandatory, ValueFromPipeline)][string]$InputObject)
+    process {
+        if ((Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')) {
+            ConvertFrom-Json -InputObject $InputObject -DateKind String
+        } else {
+            ConvertFrom-Json -InputObject $InputObject
+        }
+    }
+}
+
 function Get-MazaoDeploymentSpec {
     param([Parameter(Mandatory)][ValidateSet('Country','Yako')][string]$Deployment)
     if ($Deployment -eq 'Yako') {
@@ -79,7 +90,7 @@ function Read-VerifiedRecord($Reference) {
     if ((Get-FileHash -LiteralPath $Reference.path -Algorithm SHA256).Hash.ToLowerInvariant() -cne $Reference.sha256) {
         throw 'Evidence file checksum mismatch.'
     }
-    Get-Content -LiteralPath $Reference.path -Raw -Encoding UTF8 | ConvertFrom-Json
+    Get-Content -LiteralPath $Reference.path -Raw -Encoding UTF8 | ConvertFrom-MazaoJson
 }
 
 function Assert-MazaoBaseline($Baseline, [string]$Deployment) {
@@ -102,6 +113,7 @@ function Assert-MazaoBaseline($Baseline, [string]$Deployment) {
         Assert-MazaoSha $id
     }
     Assert-MazaoSha $Baseline.api.sourceSha Commit
+    if ($Baseline.api.imageId -cnotmatch '^sha256:[a-f0-9]{64}$') { throw 'API image ID is invalid.' }
     Assert-Text $Baseline.database @('volumeCreatedAt')
     if ($Baseline.database.systemIdentifier -notmatch '^\d{16,22}$' -or
         $Baseline.database.name -cne $spec.Database -or $Baseline.database.volumeName -cne $spec.Volume -or
@@ -156,6 +168,15 @@ function Assert-MazaoContinuity($Before, $After, [string]$Deployment, [switch]$B
     }
 }
 
+function Assert-DatabaseEvidence($Record, $Baseline, [string]$Description) {
+    foreach ($key in @('systemIdentifier','volumeName')) {
+        if ((Get-MazaoField $Record $key) -cne (Get-MazaoField $Baseline.database $key)) {
+            throw "$Description database identity mismatch for $key."
+        }
+    }
+    Assert-MazaoLedger $Record.migrationLedger $Baseline.database.migrationLedger -Exact
+}
+
 function Assert-MazaoDeploymentEvidence($Evidence, [string]$Deployment, [string]$CommitSha) {
     if ($Evidence.schemaVersion -ne 1 -or $Evidence.commitSha -cne $CommitSha) { throw 'Release evidence does not match the selected SHA.' }
     $baseline = Read-VerifiedRecord (Get-MazaoField $Evidence.baselines $Deployment)
@@ -168,9 +189,16 @@ function Assert-MazaoDeploymentEvidence($Evidence, [string]$Deployment, [string]
         $rehearsal.deployment -cne $Deployment -or $rehearsal.commitSha -cne $CommitSha -or
         $rehearsal.backupSha256 -cne $backup.sha256) { throw "$Deployment rehearsal or backup identity mismatch." }
     Assert-Flags $backup @('encryptedOffHost','restoreVerified','configurationRecoveryVerified','identityKeysRecoveryVerified','financialIntegrityVerified','inventoryIntegrityVerified')
+    Assert-DatabaseEvidence $backup $baseline 'Restored backup'
     Assert-Flags $rehearsal @('migrationRerunPassed','migrationChecksumsMatched','authenticatedBrowserAcceptancePassed','businessControlsMatched','recoveryProcedurePassed')
     if ($rehearsal.recoveryMode -ceq 'compatible-rollback') {
         Assert-Flags $rehearsal @('previousApiCompatible')
+        if ($rehearsal.previousApiImageId -cne $baseline.api.imageId -or
+            $rehearsal.previousApiSourceSha -cne $baseline.api.sourceSha -or
+            $rehearsal.previousComposeSha256 -cne $baseline.host.composeSha256 -or
+            $rehearsal.previousEnvironmentSha256 -cne $baseline.host.environmentSha256) {
+            throw 'Tested rollback application or configuration does not match the running deployment.'
+        }
     } elseif ($rehearsal.recoveryMode -cne 'forward-recovery') {
         throw "$Deployment rehearsal is missing its tested recovery mode."
     }
@@ -199,7 +227,7 @@ function Assert-MazaoDeploymentEvidence($Evidence, [string]$Deployment, [string]
     return $baseline
 }
 
-function Assert-MazaoCutoverEvidence($Cutover, [string]$Deployment, [string]$CommitSha, [string]$BaselineSha256) {
+function Assert-MazaoCutoverEvidence($Cutover, [string]$Deployment, [string]$CommitSha, [string]$BaselineSha256, $Baseline) {
     if ($Cutover.schemaVersion -ne 1 -or $Cutover.deployment -cne $Deployment -or
         $Cutover.commitSha -cne $CommitSha -or $Cutover.finalBaseline.sha256 -cne $BaselineSha256) {
         throw 'Cutover record does not match the release or final baseline.'
@@ -215,8 +243,12 @@ function Assert-MazaoCutoverEvidence($Cutover, [string]$Deployment, [string]$Com
     Assert-Flags $checkpoint @('complete','encryptedOffHost')
     Assert-Text $checkpoint @('objectVersion')
     Assert-MazaoSha $checkpoint.sha256
+    Assert-DatabaseEvidence $checkpoint $Baseline 'Final checkpoint'
+    if ($checkpoint.businessControlsSha256 -cne $Baseline.businessControls.sha256) {
+        throw 'Final checkpoint business controls differ from the final baseline.'
+    }
     $checkpointAt = Assert-MazaoFreshTimestamp $checkpoint.createdAtUtc 'Final checkpoint' 2
     if ($checkpointAt -lt $pausedAt -or $recordedAt -lt $checkpointAt) { throw 'Cutover evidence timestamps are out of order.' }
 }
 
-Export-ModuleMember -Function Get-MazaoDeploymentSpec,Get-MazaoField,Assert-MazaoSha,Get-MazaoConfirmationPhrase,Assert-MazaoBaseline,Assert-MazaoFreshTimestamp,Assert-MazaoLedger,Assert-MazaoContinuity,Assert-MazaoDeploymentEvidence,Assert-MazaoCutoverEvidence
+Export-ModuleMember -Function ConvertFrom-MazaoJson,Get-MazaoDeploymentSpec,Get-MazaoField,Assert-MazaoSha,Get-MazaoConfirmationPhrase,Assert-MazaoBaseline,Assert-MazaoFreshTimestamp,Assert-MazaoLedger,Assert-MazaoContinuity,Assert-MazaoDeploymentEvidence,Assert-MazaoCutoverEvidence

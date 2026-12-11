@@ -32,12 +32,12 @@ sudo -n nginx -t
 mkdir -p incoming backups
 sudo -n docker load -i "$api_tar"
 test "$(sudo -n docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$release"
+verified_image_id=$(sudo -n docker image inspect "$image" --format '{{.Id}}')
+[[ $verified_image_id =~ ^sha256:[a-f0-9]{64}$ ]]
 if [[ ${MAZAO_UPGRADE_ONLY:-0} == 1 ]]; then
-  # Verify package filesystem identity, then pin the ID used by this Docker engine.
-  test "$(sudo -n docker image inspect "$image" --format '{{json .RootFS.Layers}}')" = "${MAZAO_EXPECTED_API_ROOTFS:?candidate API root filesystem required}"
-  test "$(sudo -n docker image inspect "$image" --format '{{.Os}}/{{.Architecture}}')" = linux/amd64
-  verified_image_id=$(sudo -n docker image inspect "$image" --format '{{.Id}}')
-  [[ $verified_image_id =~ ^sha256:[a-f0-9]{64}$ ]]
+  test "$(sudo -n docker image inspect "$verified_image_id" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$release"
+  test "$(sudo -n docker image inspect "$verified_image_id" --format '{{json .RootFS.Layers}}')" = "${MAZAO_EXPECTED_API_ROOTFS:?candidate API root filesystem required}"
+  test "$(sudo -n docker image inspect "$verified_image_id" --format '{{.Os}}/{{.Architecture}}')" = linux/amd64
 fi
 sudo -n install -d -o www-data -g www-data -m 755 "$stage"
 sudo -n tar -xzf "$pwa_tar" -C "$stage"
@@ -56,8 +56,21 @@ if [[ -L /var/www/mazaoyako/current ]]; then
   previous_static=$(readlink -f /var/www/mazaoyako/current)
   [[ $previous_static == /var/www/mazaoyako/releases/* ]]
   previous_image_id=$(sudo -n docker inspect mazaoyako-api-1 --format '{{.Image}}')
+  [[ $previous_image_id =~ ^sha256:[a-f0-9]{64}$ ]]
+  if [[ ${MAZAO_UPGRADE_ONLY:-0} == 1 ]]; then
+    test "$previous_image_id" = "${MAZAO_EXPECTED_PREVIOUS_API_IMAGE:?prior API image ID required}"
+  fi
+  test "$(sudo -n docker image inspect "$previous_image_id" --format '{{.Id}}')" = "$previous_image_id"
 fi
 printf '%s\n' "$previous_static" > "backups/pwa-before-$release"
+
+compose_pinned() {
+  local api_id=$1
+  shift
+  local override
+  printf -v override 'services:\n  api:\n    image: "%s"\n    pull_policy: never\n' "$api_id"
+  "${compose[@]}" -f - "$@" <<< "$override"
+}
 
 rollback() {
   local rc=$?
@@ -73,7 +86,7 @@ rollback() {
   if [[ -n "$previous_static" ]]; then
     rollback_api_status=1
     if [[ $rollback_env_status == 0 ]]; then
-      "${compose[@]}" up -d --no-deps --wait --wait-timeout 120 api
+      compose_pinned "$previous_image_id" up -d --no-deps --no-build --pull never --wait --wait-timeout 120 api
       rollback_api_status=$?
     fi
     rollback_static_status=0
@@ -115,13 +128,10 @@ if [[ -z "$previous_static" ]]; then
   "${compose[@]}" up -d --wait --wait-timeout 120 db
 fi
 migration_attempted=1
-"${compose[@]}" run -T --rm --no-deps api bun apps/api/src/migration.ts
-"${compose[@]}" run -T --rm --no-deps api bun apps/api/src/migration.ts
-"${compose[@]}" up -d --no-deps --wait --wait-timeout 120 api
-test "$(sudo -n docker inspect mazaoyako-api-1 --format '{{.Config.Image}}')" = "$image"
-if [[ ${MAZAO_UPGRADE_ONLY:-0} == 1 ]]; then
-  test "$(sudo -n docker inspect mazaoyako-api-1 --format '{{.Image}}')" = "$verified_image_id"
-fi
+compose_pinned "$verified_image_id" run -T --interactive=false --rm --no-deps --pull never api bun apps/api/src/migration.ts
+compose_pinned "$verified_image_id" run -T --interactive=false --rm --no-deps --pull never api bun apps/api/src/migration.ts
+compose_pinned "$verified_image_id" up -d --no-deps --no-build --pull never --wait --wait-timeout 120 api
+test "$(sudo -n docker inspect mazaoyako-api-1 --format '{{.Image}}')" = "$verified_image_id"
 network_config=$(sudo -n docker network inspect mazaoyako-private --format '{{json .IPAM.Config}}')
 python3 -c 'import json,sys; config=json.loads(sys.argv[1]); assert len(config)==1 and config[0]["Subnet"]=="172.26.0.0/24" and config[0]["Gateway"]=="172.26.0.1", config' "$network_config"
 api_pid=$(sudo -n docker inspect mazaoyako-api-1 --format '{{.State.Pid}}')

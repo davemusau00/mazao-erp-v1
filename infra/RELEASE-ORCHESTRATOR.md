@@ -15,7 +15,7 @@ The snapshot contains API and PWA hashes, database cluster and volume identity, 
 
 ## Prepare
 
-Use a candidate at the tip of protected main and the successful push workflow for that exact SHA. The CLI verifies all three artifact records with GitHub, downloads the shared API and selected PWA archives by ID, checks their published digests, and packages them for the existing activation scripts. It compares the embedded migrations and ordered layer digests with the Git and image manifests. Activation verifies the published ZIP digests again, compares the packaged contents with those ZIPs, and checks the running API against the immutable image ID reported by the Docker engine. Keep `prepared.json` and all archives in the preparation directory.
+Use a candidate at the tip of protected main and the successful push workflow for that exact SHA. The CLI verifies all three artifact records with GitHub, downloads the shared API and selected PWA archives by ID, checks their published digests, and packages them for the activation scripts. It compares the embedded migrations and ordered layer digests with the Git and image manifests. Activation verifies the published ZIP digests again and compares the packaged contents with those ZIPs. Both migration runs and the application restart use the verified local image ID with image pulls disabled. Keep `prepared.json` and all archives in the preparation directory.
 
 ~~~powershell
 .\infra\Invoke-MazaoRelease.ps1 Prepare -Deployment Yako -CommitSha $sha -RunId $runId -EvidencePath C:\release-evidence\release.json -OutputPath C:\release-evidence\yako-prepared
@@ -32,8 +32,8 @@ The release record contains operator attestations backed by independent evidence
 | --- | --- |
 | schemaVersion, commitSha | Integer 1 and the full candidate SHA |
 | baselines.Yako, baselines.Country | Absolute path and sha256 of each inspection snapshot. The selected snapshot must be at most 24 hours old. |
-| recovery.Yako, recovery.Country | deployment, database, sha256 of encrypted backup, objectVersion, businessControlsSha256 from the backup snapshot, completedAtUtc and restoreEvidenceReference. Set encryptedOffHost, restoreVerified, configurationRecoveryVerified, identityKeysRecoveryVerified, financialIntegrityVerified and inventoryIntegrityVerified to true once verified. |
-| rehearsals.Yako, rehearsals.Country | deployment, commitSha, backupSha256, businessControlsSha256, completedAtUtc, isolatedEnvironment, acceptanceEvidenceReference, rollbackEvidenceReference and recoveryMode. Set migrationRerunPassed, migrationChecksumsMatched, authenticatedBrowserAcceptancePassed, businessControlsMatched and recoveryProcedurePassed to true once verified. Set recoveryMode to compatible-rollback with previousApiCompatible true, or forward-recovery. |
+| recovery.Yako, recovery.Country | deployment, database, sha256 of encrypted backup, objectVersion, completedAtUtc and restoreEvidenceReference. Include the source cluster systemIdentifier, volumeName, migrationLedger and businessControlsSha256 from the backup snapshot. Set encryptedOffHost, restoreVerified, configurationRecoveryVerified, identityKeysRecoveryVerified, financialIntegrityVerified and inventoryIntegrityVerified to true once verified. |
+| rehearsals.Yako, rehearsals.Country | deployment, commitSha, backupSha256, businessControlsSha256, completedAtUtc, isolatedEnvironment, acceptanceEvidenceReference, rollbackEvidenceReference and recoveryMode. Set migrationRerunPassed, migrationChecksumsMatched, authenticatedBrowserAcceptancePassed, businessControlsMatched and recoveryProcedurePassed to true once verified. For compatible-rollback, set previousApiCompatible and include previousApiSourceSha, previousApiImageId, previousComposeSha256 and previousEnvironmentSha256 for the tested predecessor. Use forward-recovery when the tested procedure proceeds forward. |
 | yakoAcceptance | For Country, absolute path and sha256 of a Yako acceptance record with deployment, commitSha, acceptedBy, acceptedAtUtc, releaseEvidenceReference and both accepted and authenticatedBusinessAcceptancePassed set to true. |
 | countryApproval | For Country, approved, approvedBy, approvedAtUtc, changeReference and commitSha. Approval must follow Yako acceptance. |
 
@@ -50,7 +50,7 @@ Pause business writes through technical and authenticated acceptance. Reconcile 
 | operator, changeReference, capturedAtUtc | Named operator, approved change reference and timestamp |
 | writesPaused, writesPausedAtUtc, browserQueuesDrained, pendingCommands, drainEvidenceReference | True pause and drain flags, pause timestamp, numeric zero pending commands and operator evidence reference |
 | finalBaseline | Absolute path and sha256 of the snapshot after the write pause |
-| finalCheckpoint | complete and encryptedOffHost true, sha256, objectVersion and createdAtUtc |
+| finalCheckpoint | complete and encryptedOffHost true, sha256, objectVersion and createdAtUtc. Include the source systemIdentifier, volumeName, migrationLedger and businessControlsSha256 for this checkpoint. They must match the final baseline. |
 | activationScript | Exact path and sha256 of the reviewed script installed under the selected deployment directory |
 
 The installed script must match the reviewed LF file. Review any required installed script and Compose changes before preparing the final baseline. Retain the existing credential and guest identity keys. Protect the separate key recovery material.

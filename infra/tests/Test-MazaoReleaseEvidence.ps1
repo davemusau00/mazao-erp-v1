@@ -42,6 +42,7 @@ try {
             containerId = $hash
             sourceSha = $commit
             hostBinding = '127.0.0.1:4102'
+            imageId = "sha256:$hash"
         }
         database = @{
             healthy = $true
@@ -85,6 +86,9 @@ try {
     $backup = @{
         deployment = 'Yako'
         database = 'mazaoyako'
+        systemIdentifier = $snapshot.database.systemIdentifier
+        volumeName = $snapshot.database.volumeName
+        migrationLedger = $ledger
         sha256 = $hash
         businessControlsSha256 = $hash
         completedAtUtc = [DateTimeOffset]::UtcNow.AddMinutes(-5).ToString('o')
@@ -108,6 +112,10 @@ try {
         rollbackEvidenceReference = 'fixture rollback'
         recoveryMode = 'compatible-rollback'
         previousApiCompatible = $true
+        previousApiImageId = $snapshot.api.imageId
+        previousApiSourceSha = $snapshot.api.sourceSha
+        previousComposeSha256 = $snapshot.host.composeSha256
+        previousEnvironmentSha256 = $snapshot.host.environmentSha256
         migrationRerunPassed = $true
         migrationChecksumsMatched = $true
         authenticatedBrowserAcceptancePassed = $true
@@ -120,18 +128,24 @@ try {
         baselines = @{ Yako = $baselineRef }
         recovery = @{ Yako = $backup }
         rehearsals = @{ Yako = $rehearsal }
-    } | ConvertTo-Json -Depth 8 | ConvertFrom-Json
+    } | ConvertTo-Json -Depth 8 | ConvertFrom-MazaoJson
     $baseline = Assert-MazaoDeploymentEvidence $evidence Yako $commit
     Assert-Rejected { Assert-MazaoBaseline $baseline Country } 'does not identify the target'
     $evidence.recovery.Yako.restoreVerified = $false
     Assert-Rejected { Assert-MazaoDeploymentEvidence $evidence Yako $commit } 'restoreVerified'
     $evidence.recovery.Yako.restoreVerified = $true
+    $evidence.recovery.Yako.volumeName = 'mazao-postgres-data'
+    Assert-Rejected { Assert-MazaoDeploymentEvidence $evidence Yako $commit } 'database identity mismatch'
+    $evidence.recovery.Yako.volumeName = 'mazaoyako-postgres-data'
+    $evidence.rehearsals.Yako.previousApiImageId = 'sha256:' + ('f' * 64)
+    Assert-Rejected { Assert-MazaoDeploymentEvidence $evidence Yako $commit } 'Tested rollback application'
+    $evidence.rehearsals.Yako.previousApiImageId = $baseline.api.imageId
     $evidence.rehearsals.Yako.previousApiCompatible = $false
     Assert-Rejected { Assert-MazaoDeploymentEvidence $evidence Yako $commit } 'previousApiCompatible'
     $evidence.rehearsals.Yako.recoveryMode = 'forward-recovery'
     Assert-MazaoDeploymentEvidence $evidence Yako $commit | Out-Null
 
-    $after = $snapshotJson | ConvertFrom-Json
+    $after = $snapshotJson | ConvertFrom-MazaoJson
     Assert-MazaoContinuity $baseline $after Yako
     $after.host.environmentSha256 = 'c' * 64
     Assert-Rejected { Assert-MazaoContinuity $baseline $after Yako } 'environmentSha256 changed'
@@ -142,7 +156,39 @@ try {
     $after.businessControls.sha256 = 'c' * 64
     Assert-Rejected { Assert-MazaoContinuity $baseline $after Yako } 'Business control totals changed'
 
-    $country = $snapshotJson | ConvertFrom-Json
+    $cutover = [pscustomobject]@{
+        schemaVersion = 1
+        deployment = 'Yako'
+        commitSha = $commit
+        operator = 'fixture operator'
+        changeReference = 'fixture change'
+        writesPaused = $true
+        writesPausedAtUtc = $now.AddMinutes(-3).ToString('o')
+        browserQueuesDrained = $true
+        pendingCommands = 0
+        drainEvidenceReference = 'fixture queue'
+        capturedAtUtc = $now.ToString('o')
+        finalBaseline = @{ sha256 = $hash }
+        finalCheckpoint = @{
+            complete = $true
+            encryptedOffHost = $true
+            sha256 = $hash
+            objectVersion = 'fixture checkpoint'
+            createdAtUtc = $now.AddMinutes(-1).ToString('o')
+            systemIdentifier = $baseline.database.systemIdentifier
+            volumeName = $baseline.database.volumeName
+            migrationLedger = $ledger
+            businessControlsSha256 = $hash
+        }
+    }
+    Assert-MazaoCutoverEvidence $cutover Yako $commit $hash $baseline
+    $cutover.finalCheckpoint.businessControlsSha256 = 'c' * 64
+    Assert-Rejected { Assert-MazaoCutoverEvidence $cutover Yako $commit $hash $baseline } 'Final checkpoint business controls differ'
+    $cutover.finalCheckpoint.businessControlsSha256 = $hash
+    $cutover.finalCheckpoint.migrationLedger = $candidate
+    Assert-Rejected { Assert-MazaoCutoverEvidence $cutover Yako $commit $hash $baseline } 'ledger length'
+
+    $country = $snapshotJson | ConvertFrom-MazaoJson
     $countrySpec = Get-MazaoDeploymentSpec Country
     $country.deployment = 'Country'
     $country.identity = $countrySpec
@@ -158,6 +204,7 @@ try {
     }
     $backup.deployment = 'Country'
     $backup.database = 'mazao'
+    $backup.volumeName = $countrySpec.Volume
     $rehearsal.deployment = 'Country'
     $yakoAcceptancePath = Join-Path $temp 'yako-acceptance.json'
     @{
@@ -186,7 +233,7 @@ try {
             changeReference = 'fixture change'
             commitSha = $commit
         }
-    } | ConvertTo-Json -Depth 8 | ConvertFrom-Json
+    } | ConvertTo-Json -Depth 8 | ConvertFrom-MazaoJson
     Assert-Rejected { Assert-MazaoDeploymentEvidence $countryEvidence Country $commit } 'subsequent Country approval'
     $countryEvidence.countryApproval.approvedAtUtc = [DateTimeOffset]::UtcNow.ToString('o')
     Assert-MazaoDeploymentEvidence $countryEvidence Country $commit | Out-Null

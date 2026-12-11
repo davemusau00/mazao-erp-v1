@@ -41,7 +41,7 @@ function Get-RequiredPath([string]$Path, [string]$Label) {
 }
 
 function Read-Record([string]$Path) {
-    Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+    Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-MazaoJson
 }
 
 function Get-Sha256([string]$Path) {
@@ -71,7 +71,7 @@ function Get-LiveBaseline {
         controlSql = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'production-control-totals.sql'))
         allowUnhealthy = $true
     }
-    $snapshot = Invoke-RemoteHelper 'mazao-release-inspect.py' $payload | ConvertFrom-Json
+    $snapshot = Invoke-RemoteHelper 'mazao-release-inspect.py' $payload | ConvertFrom-MazaoJson
     $snapshot | Add-Member -NotePropertyName serverCapturedAtUtc -NotePropertyValue $snapshot.capturedAtUtc
     $snapshot.capturedAtUtc = [DateTimeOffset]::UtcNow.ToString('o')
     return $snapshot
@@ -80,7 +80,7 @@ function Get-LiveBaseline {
 function Invoke-GitHubJson([string]$Endpoint) {
     $response = & gh api $Endpoint
     if ($LASTEXITCODE -ne 0) { throw "GitHub could not verify $Endpoint." }
-    ($response -join "`n") | ConvertFrom-Json
+    ($response -join "`n") | ConvertFrom-MazaoJson
 }
 
 function Get-CertifiedRun {
@@ -109,7 +109,7 @@ function Get-CertifiedRun {
 function Get-CandidateLedger {
     $result = & python (Join-Path $PSScriptRoot 'mazao-release-ledger.py') $repoRoot $CommitSha
     if ($LASTEXITCODE -ne 0) { throw 'Could not read migration checksums from the candidate Git commit.' }
-    return @(($result -join "`n") | ConvertFrom-Json)
+    return @(($result -join "`n") | ConvertFrom-MazaoJson)
 }
 
 function Get-PackageMetadata([string]$ApiPackage, [string]$PwaPackage, [object[]]$ExpectedMigrations) {
@@ -119,7 +119,7 @@ function Get-PackageMetadata([string]$ApiPackage, [string]$PwaPackage, [object[]
     $pwaDigest = $hostedArtifacts[$pwaPrefix].digest
     $result = $manifest | & python (Join-Path $PSScriptRoot 'mazao-release-package.py') $Deployment $CommitSha $ApiPackage $PwaPackage $apiDigest $pwaDigest
     if ($LASTEXITCODE -ne 0) { throw 'Release package contents failed validation.' }
-    ($result -join "`n") | ConvertFrom-Json
+    ($result -join "`n") | ConvertFrom-MazaoJson
 }
 
 if ($Action -eq 'Inspect') {
@@ -200,9 +200,9 @@ foreach ($name in $hostedArtifacts.Keys) {
 $finalBaselinePath = Get-RequiredPath $cutover.finalBaseline.path 'final baseline'
 $finalBaselineSha = Get-Sha256 $finalBaselinePath
 if ($cutover.finalBaseline.sha256 -cne $finalBaselineSha) { throw 'Final baseline file checksum mismatch.' }
-Assert-MazaoCutoverEvidence $cutover $Deployment $CommitSha $finalBaselineSha
 $finalBaseline = Read-Record $finalBaselinePath
 Assert-MazaoBaseline $finalBaseline $Deployment
+Assert-MazaoCutoverEvidence $cutover $Deployment $CommitSha $finalBaselineSha $finalBaseline
 Assert-MazaoFreshTimestamp $finalBaseline.capturedAtUtc 'Final baseline' 2 | Out-Null
 if ([DateTimeOffset]$finalBaseline.capturedAtUtc -lt [DateTimeOffset]$cutover.writesPausedAtUtc -or
     [DateTimeOffset]$finalBaseline.capturedAtUtc -gt [DateTimeOffset]$cutover.finalCheckpoint.createdAtUtc) {
@@ -256,6 +256,7 @@ $payload = @{
     expectedDatabaseContainer = $finalBaseline.database.containerId
     expectedDatabaseSystemId = $finalBaseline.database.systemIdentifier
     expectedApiContainer = $finalBaseline.api.containerId
+    expectedPreviousApiImageId = $finalBaseline.api.imageId
     expectedStaticTarget = $finalBaseline.static.currentTarget
     expectedComposeSha256 = $finalBaseline.host.composeSha256
     expectedEnvironmentSha256 = $finalBaseline.host.environmentSha256
@@ -270,7 +271,7 @@ Invoke-RemoteHelper 'mazao-release-remote.py' $payload 'preflight' | Out-Null
 $phrase = Get-MazaoConfirmationPhrase $Deployment $CommitSha
 Write-Host "Target $($spec.Origin), DB $($spec.Database), volume $($spec.Volume), GitHub run $RunId."
 if ((Read-Host "Type $phrase to activate") -cne $phrase) { throw 'Activation confirmation did not match.' }
-Assert-MazaoCutoverEvidence $cutover $Deployment $CommitSha $finalBaselineSha
+Assert-MazaoCutoverEvidence $cutover $Deployment $CommitSha $finalBaselineSha $finalBaseline
 Invoke-RemoteHelper 'mazao-release-remote.py' $payload 'stage-dir' | Out-Null
 $stagePath = "/srv/$($spec.Project)/incoming/.orchestrator-$CommitSha-$($payload.stagingNonce)"
 & scp @sshOptions $apiPackage "$($server):$stagePath/api.part"
@@ -281,7 +282,7 @@ if ($LASTEXITCODE -ne 0) { throw 'PWA upload did not finish. Inspect staged file
 try {
     $fresh = Get-LiveBaseline
     Assert-MazaoContinuity $finalBaseline $fresh $Deployment
-    Assert-MazaoCutoverEvidence $cutover $Deployment $CommitSha $finalBaselineSha
+    Assert-MazaoCutoverEvidence $cutover $Deployment $CommitSha $finalBaselineSha $finalBaseline
     Get-CertifiedRun | Out-Null
     $activationOutput = Invoke-RemoteHelper 'mazao-release-remote.py' $payload 'activate'
     $activationOutput | Write-Output
