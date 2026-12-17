@@ -57,6 +57,30 @@ the cutover record.
 
 ## Activate
 
+### Country write-pause gate
+
+Prepare the gate before the maintenance window. The file `infra/country-write-pause.conf` belongs inside the `/api/v1/` proxy location blocks for the Country host `country.mazaoyako.co.ke` and its active alias `mazao.davemusau.co.ke`. Do not add it to Yako's `mazaoyako.co.ke` or `api.mazaoyako.co.ke` routes. Keep both Country names routed to the same API and confirm `sudo nginx -t` before reloading Nginx.
+
+Create the marker directory as root-owned and searchable by the Nginx worker, but not writable by the application:
+
+~~~sh
+sudo install -d -o root -g root -m 0755 /var/lib/mazao-country
+~~~
+
+During the approved window, pause writes by creating the root-owned marker:
+
+~~~sh
+sudo install -o root -g root -m 0644 /dev/null /var/lib/mazao-country/release-write-pause
+~~~
+
+The gate returns HTTP 503 with `Retry-After: 900` for POST, PUT, PATCH and DELETE under `/api/v1/`; GET, HEAD and OPTIONS remain available. Verify the marker with a read-only readiness GET and a harmless POST to `/api/v1/commands`; the latter must receive the maintenance response before reaching the API. Never send a valid business command as a gate test. After the release and authenticated acceptance pass, reopen writes by removing only this exact marker:
+
+~~~sh
+sudo rm -- /var/lib/mazao-country/release-write-pause
+~~~
+
+The isolated Nginx smoke test for this include is recorded at `Countryside-Modernization-2026-12-17/Staging/nginx-write-pause-smoke/evidence.json`. Install the include and reload Nginx before the window, then verify the live route and marker behavior during the window. The marker persists through a restart, so a failed release remains read-only until the operator deliberately removes it.
+
 Pause business writes through technical and authenticated acceptance. Reconcile browser-held pending commands using the original command IDs. Capture an Inspect record after pausing writes, then take the final encrypted off-host checkpoint. The operator pauses writes and verifies that browser queues have drained.
 
 | JSON field | Required evidence |
