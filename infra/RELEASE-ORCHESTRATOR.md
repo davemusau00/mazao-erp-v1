@@ -79,7 +79,7 @@ The gate returns HTTP 503 with `Retry-After: 900` for POST, PUT, PATCH and DELET
 sudo rm -- /var/lib/mazao-country/release-write-pause
 ~~~
 
-The isolated Nginx smoke test for this include is recorded at `Countryside-Modernization-2026-12-17/Staging/nginx-write-pause-smoke/evidence.json`. Install the include and reload Nginx before the window, then verify the live route and marker behavior during the window. The marker persists through a restart, so a failed release remains read-only until the operator deliberately removes it.
+The isolated Nginx smoke test for this include is recorded at `Countryside-Modernization-2026-12-17/Staging/nginx-write-pause-smoke/evidence.json`. Install the include and reload Nginx before the window, then verify the live route and marker behavior during the window. The remote preflight checks both Country routes before staging; the activation script checks the gate before migrations and again before switching the PWA. A missing marker, non-ready read route or POST without the maintenance response stops activation. The marker persists through a restart, so a failed release remains read-only until the operator deliberately removes it.
 
 Pause business writes through technical and authenticated acceptance. Reconcile browser-held pending commands using the original command IDs. Capture an Inspect record after pausing writes, then take the final encrypted off-host checkpoint. The operator pauses writes and verifies that browser queues have drained.
 

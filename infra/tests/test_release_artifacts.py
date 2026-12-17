@@ -193,5 +193,38 @@ class ReleaseArtifactTests(unittest.TestCase):
         self.assertIn("Packaged migrations differ from Git", result.stderr)
 
 
+class CountryWritePauseContractTests(unittest.TestCase):
+    def test_orchestrated_country_preflight_checks_the_effective_gate(self):
+        remote = (INFRA / "mazao-release-remote.py").read_text(encoding="utf-8")
+        self.assertIn("def assert_country_write_pause():", remote)
+        validate = remote.split("def validate_target():", 1)[1].split("def assert_collision_free():", 1)[0]
+        self.assertIn('if deployment == "Country":\n        assert_country_write_pause()', validate)
+        for host in ("country.mazaoyako.co.ke", "mazao.davemusau.co.ke"):
+            self.assertIn(host, remote)
+        self.assertIn("release-write-pause", remote)
+        self.assertIn("country_maintenance", remote)
+
+    def test_country_activation_rechecks_pause_before_schema_and_pwa_changes(self):
+        script = (INFRA / "activate-release.sh").read_text(encoding="utf-8")
+        first_check = script.index("\nverify_country_write_pause\n")
+        migration = script.index("migration_attempted=1")
+        readiness = script.index("curl --fail --silent --show-error http://127.0.0.1:4101/api/v1/health/ready")
+        second_check = script.index("verify_country_write_pause", readiness)
+        pwa_switch = script.index('sudo -n mv -Tf "/var/www/mazao/current.$release.next" /var/www/mazao/current')
+        self.assertLess(first_check, migration)
+        self.assertLess(readiness, second_check)
+        self.assertLess(second_check, pwa_switch)
+
+    def test_pause_include_keeps_reads_and_blocks_writes(self):
+        config = (INFRA / "country-write-pause.conf").read_text(encoding="utf-8")
+        self.assertIn("^(GET|HEAD|OPTIONS)$", config)
+        self.assertIn("Retry-After 900", config)
+        self.assertIn("Cache-Control no-store", config)
+        self.assertIn("return 503", config)
+        allowed = config.split("$request_method ~ ^(", 1)[1].split(")$", 1)[0].split("|")
+        self.assertEqual(allowed, ["GET", "HEAD", "OPTIONS"])
+        self.assertTrue({"POST", "PUT", "PATCH", "DELETE"}.isdisjoint(allowed))
+
+
 if __name__ == "__main__":
     unittest.main()

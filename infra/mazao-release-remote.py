@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 from urllib.parse import unquote, urlsplit
@@ -71,6 +72,36 @@ def capture(command, label):
         raise RuntimeError(f"{label} failed (exit {result.returncode}).")
     return result.stdout.strip()
 
+def assert_country_write_pause():
+    marker_dir = Path("/var/lib/mazao-country")
+    marker = marker_dir / "release-write-pause"
+    try:
+        directory_info = marker_dir.stat()
+        marker_info = marker.lstat()
+    except OSError:
+        raise RuntimeError("Country maintenance marker is missing.") from None
+    if (marker_dir.is_symlink() or directory_info.st_uid != 0 or directory_info.st_gid != 0 or
+        stat.S_IMODE(directory_info.st_mode) != 0o755 or marker_info.st_uid != 0 or marker_info.st_gid != 0 or
+        stat.S_IMODE(marker_info.st_mode) != 0o644 or not stat.S_ISREG(marker_info.st_mode)):
+        raise RuntimeError("Country maintenance marker ownership or permissions are invalid.")
+    for host in ("country.mazaoyako.co.ke", "mazao.davemusau.co.ke"):
+        route = f"https://{host}/api/v1"
+        common = ["curl", "--connect-timeout", "5", "--max-time", "12", "--silent", "--show-error",
+                  "--resolve", f"{host}:443:127.0.0.1"]
+        ready = subprocess.run(common + ["--output", "/dev/null", "--write-out", "%{http_code}",
+                                         route + "/health/ready"], capture_output=True, text=True, timeout=15)
+        if ready.returncode or ready.stdout.strip() != "200":
+            raise RuntimeError("Country read-only readiness probe failed while writes were paused.")
+        paused = subprocess.run(common + ["--include", "--request", "POST", "--data-binary", "{}",
+                                          "--write-out", "\nMAZAO_HTTP_STATUS:%{http_code}",
+                                          route + "/commands"], capture_output=True, text=True, timeout=15)
+        response = paused.stdout.lower()
+        if (paused.returncode or "\nmazao_http_status:503" not in response or
+            "retry-after: 900" not in response or "cache-control: no-store" not in response or
+            '"code":"country_maintenance"' not in response):
+            raise RuntimeError("Country write-pause probe failed for an active Country hostname.")
+
+
 def validate_target():
     if incoming.resolve(strict=True) != incoming or not incoming.is_dir():
         raise RuntimeError("Deployment incoming directory is missing or redirected.")
@@ -83,6 +114,8 @@ def validate_target():
     current = static / "current"
     if not current.is_symlink() or str(current.resolve(strict=True)) != args["expectedStaticTarget"]:
         raise RuntimeError("Current PWA release changed after inspection.")
+    if deployment == "Country":
+        assert_country_write_pause()
 
     api_name, db_name = f"{project}-api-1", f"{project}-db-1"
     api, db = json.loads(capture(docker + ["inspect", api_name, db_name], "Container inspection"))

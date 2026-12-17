@@ -15,6 +15,26 @@ destination=/var/www/mazao/releases/$release
 stage=/var/www/mazao/releases/.$release.staging
 test -f .env && test -f compose.yml
 grep -q '^MAZAO_API_IMAGE=' .env
+verify_country_write_pause() {
+  local marker_dir=/var/lib/mazao-country marker=/var/lib/mazao-country/release-write-pause
+  [[ $(sudo -n stat -c '%u:%g:%a' "$marker_dir") == '0:0:755' ]]
+  [[ $(sudo -n stat -c '%u:%g:%a' "$marker") == '0:0:644' ]]
+  sudo -n test ! -L "$marker_dir" && sudo -n test -f "$marker" && sudo -n test ! -L "$marker"
+  local domain ready_response paused_response
+  for domain in country.mazaoyako.co.ke mazao.davemusau.co.ke; do
+    ready_response=$(curl --connect-timeout 5 --max-time 12 --silent --show-error --resolve "$domain:443:127.0.0.1" \
+      --output /dev/null --write-out '%{http_code}' "https://$domain/api/v1/health/ready")
+    [[ $ready_response == 200 ]]
+    paused_response=$(curl --connect-timeout 5 --max-time 12 --silent --show-error --include --request POST \
+      --data-binary '{}' --resolve "$domain:443:127.0.0.1" --write-out $'\nMAZAO_HTTP_STATUS:%{http_code}' \
+      "https://$domain/api/v1/commands")
+    grep -Fqi 'retry-after: 900' <<< "$paused_response"
+    grep -Fqi 'cache-control: no-store' <<< "$paused_response"
+    grep -Fq '"code":"COUNTRY_MAINTENANCE"' <<< "$paused_response"
+    grep -Eq '^MAZAO_HTTP_STATUS:503$' <<< "$paused_response"
+  done
+}
+verify_country_write_pause
 printf '%s  %s\n%s  %s\n' "$api_hash" "$api_zip" "$pwa_hash" "$pwa_tar" | sha256sum --check --strict
 test "$(unzip -Z1 "$api_zip")" = 'mazao-api-image.tar'
 # Never extract an absolute path, escaping path or link into the web root.
@@ -114,6 +134,7 @@ compose_pinned "$verified_image_id" run -T --interactive=false --rm --no-deps --
 compose_pinned "$verified_image_id" up -d --no-deps --no-build --pull never --wait --wait-timeout 120 api
 test "$(docker inspect mazao-api-1 --format '{{.Image}}')" = "$verified_image_id"
 curl --fail --silent --show-error http://127.0.0.1:4101/api/v1/health/ready
+verify_country_write_pause
 sudo -n ln -s "$destination" "/var/www/mazao/current.$release.next"
 sudo -n mv -Tf "/var/www/mazao/current.$release.next" /var/www/mazao/current
 probe_country() {
