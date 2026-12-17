@@ -9,3 +9,4 @@ apps/api/migrations/028_tenant_onboarding.sql text eol=lf
 apps/api/migrations/034_restaurant_print_queue.sql text eol=lf
 apps/api/migrations/035_restaurant_ticket_handoff.sql text eol=lf
 infra/mazaoyako/* text eol=lf
+infra/activate-release.sh text eol=lf
