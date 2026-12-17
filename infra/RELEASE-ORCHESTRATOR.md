@@ -1,6 +1,6 @@
 # Running a Mazao production upgrade
 
-Use Windows PowerShell 5.1, Git, Python 3.11 or newer, authenticated GitHub CLI, and OpenSSH with the VPS host key already trusted. Store evidence and packages in a restricted directory outside Git. Start with Yako on 38.247.142.209. Defer Country until Yako passes business acceptance and Country receives separate approval.
+Use Windows PowerShell 5.1, Git, Python 3.11 or newer, authenticated GitHub CLI, and OpenSSH with the VPS host key already trusted. Store evidence and packages in a restricted directory outside Git. The standard order on 38.247.142.209 starts with Yako and requires separate Country approval after Yako passes business acceptance. An owner can approve an independent Country release using the Country-only approval described below.
 
 ## Inspect
 
@@ -34,10 +34,26 @@ The release record contains operator attestations backed by independent evidence
 | baselines.Yako, baselines.Country | Absolute path and sha256 of each inspection snapshot. The selected snapshot must be at most 24 hours old. |
 | recovery.Yako, recovery.Country | deployment, database, sha256 of encrypted backup, objectVersion, completedAtUtc and restoreEvidenceReference. Include the source cluster systemIdentifier, volumeName, migrationLedger and businessControlsSha256 from the backup snapshot. Set encryptedOffHost, restoreVerified, configurationRecoveryVerified, identityKeysRecoveryVerified, financialIntegrityVerified and inventoryIntegrityVerified to true once verified. |
 | rehearsals.Yako, rehearsals.Country | deployment, commitSha, backupSha256, businessControlsSha256, completedAtUtc, isolatedEnvironment, acceptanceEvidenceReference, rollbackEvidenceReference and recoveryMode. Set migrationRerunPassed, migrationChecksumsMatched, authenticatedBrowserAcceptancePassed, businessControlsMatched and recoveryProcedurePassed to true once verified. For compatible-rollback, set previousApiCompatible and include previousApiSourceSha, previousApiImageId, previousComposeSha256 and previousEnvironmentSha256 for the tested predecessor. Use forward-recovery when the tested procedure proceeds forward. |
-| yakoAcceptance | For Country, absolute path and sha256 of a Yako acceptance record with deployment, commitSha, acceptedBy, acceptedAtUtc, releaseEvidenceReference and both accepted and authenticatedBusinessAcceptancePassed set to true. |
-| countryApproval | For Country, approved, approvedBy, approvedAtUtc, changeReference and commitSha. Approval must follow Yako acceptance. |
+| yakoAcceptance | For the standard Country sequence, absolute path and sha256 of a Yako acceptance record with deployment, commitSha, acceptedBy, acceptedAtUtc, releaseEvidenceReference and both accepted and authenticatedBusinessAcceptancePassed set to true. |
+| countryApproval | For the standard Country sequence, approved, approvedBy, approvedAtUtc, changeReference and commitSha. Approval must follow Yako acceptance. |
+| countryOnlyApproval | For an independently approved Country release, absolute path and sha256 of the owner decision described below. Omit yakoAcceptance and countryApproval for that release. |
 
 Record backup and rehearsal evidence within seven days of the release. Match rehearsed business controls to the corresponding backup snapshot. Run application upgrade, migration rerun, authenticated workflows, and the selected recovery procedure in isolation. Exercise write-based business tests there.
+
+### Country-only approval
+
+For isolated rehearsal before release approval, obtain the exact protected-main push artifacts and verify their ZIP digests, migration manifest and package contents using the `mazao-release-artifacts.py`, `mazao-release-ledger.py` and `mazao-release-package.py` tools. Compile the Country backup and rehearsal evidence before requesting the owner decision for the certified candidate and planned change.
+
+Record the decision in a separate evidence file with `schemaVersion` 1,
+`deployment` set to `Country`, the exact `commitSha`, `approved` set to `true`,
+and the named `approvedBy`, `approvedAtUtc` and `changeReference`. Include the
+Country backup’s `backupSha256` and the rehearsal’s `acceptanceEvidenceReference`
+from the release record. Approval must follow that rehearsal and be within the
+seven-day evidence window. Save the recorded decision in the restricted evidence
+directory and add its absolute `path` and lowercase `sha256` as
+`countryOnlyApproval` in the release record. Prepare stores the decision digest.
+Activate requires the same approved decision and the same `changeReference` in
+the cutover record.
 
 ## Activate
 

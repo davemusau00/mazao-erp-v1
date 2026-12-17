@@ -137,7 +137,8 @@ if ($Action -eq 'Inspect') {
 
 Assert-MazaoSha $CommitSha Commit
 $evidence = Read-Record (Get-RequiredPath $EvidencePath 'release evidence')
-$baseline = Assert-MazaoDeploymentEvidence $evidence $Deployment $CommitSha
+$verifiedEvidence = Assert-MazaoDeploymentEvidence $evidence $Deployment $CommitSha
+$baseline = $verifiedEvidence.baseline
 if ($Action -eq 'Activate' -and -not $ConfirmProductionActivation) { throw 'Activate requires -ConfirmProductionActivation.' }
 $hostedArtifacts = Get-CertifiedRun
 $expectedLedger = @(Get-CandidateLedger)
@@ -173,6 +174,9 @@ if ($Action -eq 'Prepare') {
         pwaIndexSha256 = $packageMetadata.pwaIndexSha256
         pwaTreeSha256 = $packageMetadata.pwaTreeSha256
     }
+    if ($null -ne $verifiedEvidence.countryOnlyApproval) {
+        $prepared.countryOnlyApprovalSha256 = $verifiedEvidence.countryOnlyApproval.sha256
+    }
     Save-Record (Join-Path $out 'prepared.json') $prepared
     Write-Output "$Deployment $CommitSha prepared in $out"
     return
@@ -203,6 +207,7 @@ if ($cutover.finalBaseline.sha256 -cne $finalBaselineSha) { throw 'Final baselin
 $finalBaseline = Read-Record $finalBaselinePath
 Assert-MazaoBaseline $finalBaseline $Deployment
 Assert-MazaoCutoverEvidence $cutover $Deployment $CommitSha $finalBaselineSha $finalBaseline
+Assert-MazaoCutoverApproval $verifiedEvidence.countryOnlyApproval $prepared $cutover
 Assert-MazaoFreshTimestamp $finalBaseline.capturedAtUtc 'Final baseline' 2 | Out-Null
 if ([DateTimeOffset]$finalBaseline.capturedAtUtc -lt [DateTimeOffset]$cutover.writesPausedAtUtc -or
     [DateTimeOffset]$finalBaseline.capturedAtUtc -gt [DateTimeOffset]$cutover.finalCheckpoint.createdAtUtc) {
@@ -288,6 +293,10 @@ try {
     $fresh = Get-LiveBaseline
     Assert-MazaoContinuity $finalBaseline $fresh $Deployment
     Assert-MazaoCutoverEvidence $cutover $Deployment $CommitSha $finalBaselineSha $finalBaseline
+    if ($null -ne $verifiedEvidence.countryOnlyApproval) {
+        $verifiedEvidence = Assert-MazaoDeploymentEvidence $evidence $Deployment $CommitSha
+        Assert-MazaoCutoverApproval $verifiedEvidence.countryOnlyApproval $prepared $cutover
+    }
     Get-CertifiedRun | Out-Null
     $activationOutput = Invoke-RemoteHelper 'mazao-release-remote.py' $payload 'activate'
     $activationOutput | Write-Output

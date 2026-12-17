@@ -87,10 +87,15 @@ function Read-VerifiedRecord($Reference) {
     Assert-Text $Reference @('path','sha256')
     Assert-MazaoSha $Reference.sha256
     if (-not [IO.Path]::IsPathRooted($Reference.path)) { throw 'Evidence file paths must be absolute.' }
-    if ((Get-FileHash -LiteralPath $Reference.path -Algorithm SHA256).Hash.ToLowerInvariant() -cne $Reference.sha256) {
-        throw 'Evidence file checksum mismatch.'
+    $bytes = [IO.File]::ReadAllBytes($Reference.path)
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try {
+        $digest = [BitConverter]::ToString($algorithm.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant()
+    } finally {
+        $algorithm.Dispose()
     }
-    Get-Content -LiteralPath $Reference.path -Raw -Encoding UTF8 | ConvertFrom-MazaoJson
+    if ($digest -cne $Reference.sha256) { throw 'Evidence file checksum mismatch.' }
+    [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xFEFF) | ConvertFrom-MazaoJson
 }
 
 function Assert-MazaoBaseline($Baseline, [string]$Deployment) {
@@ -179,6 +184,10 @@ function Assert-DatabaseEvidence($Record, $Baseline, [string]$Description) {
 
 function Assert-MazaoDeploymentEvidence($Evidence, [string]$Deployment, [string]$CommitSha) {
     if ($Evidence.schemaVersion -ne 1 -or $Evidence.commitSha -cne $CommitSha) { throw 'Release evidence does not match the selected SHA.' }
+    $countryOnlyReference = Get-MazaoField $Evidence 'countryOnlyApproval'
+    if ($null -ne $countryOnlyReference -and $Deployment -cne 'Country') {
+        throw 'A Country-only approval applies to Country only.'
+    }
     $baseline = Read-VerifiedRecord (Get-MazaoField $Evidence.baselines $Deployment)
     Assert-MazaoBaseline $baseline $Deployment
     Assert-MazaoFreshTimestamp $baseline.capturedAtUtc 'Production baseline' 24 | Out-Null
@@ -210,7 +219,23 @@ function Assert-MazaoDeploymentEvidence($Evidence, [string]$Deployment, [string]
     if ($backup.businessControlsSha256 -cne $rehearsal.businessControlsSha256 -or $rehearsedAt -lt $restoredAt) {
         throw "$Deployment rehearsal does not match the restored backup."
     }
-    if ($Deployment -eq 'Country') {
+    $countryOnlyApproval = $null
+    if ($null -ne $countryOnlyReference) {
+        if ($null -ne (Get-MazaoField $Evidence 'yakoAcceptance') -or $null -ne (Get-MazaoField $Evidence 'countryApproval')) {
+            throw 'Use one Country approval path per release record.'
+        }
+        $approval = Read-VerifiedRecord $countryOnlyReference
+        Assert-Flags $approval @('approved')
+        Assert-Text $approval @('approvedBy','changeReference','acceptanceEvidenceReference')
+        Assert-MazaoSha $approval.backupSha256
+        $approvedAt = Assert-MazaoFreshTimestamp $approval.approvedAtUtc 'Country-only approval' 168
+        if ($approval.schemaVersion -ne 1 -or $approval.deployment -cne 'Country' -or
+            $approval.commitSha -cne $CommitSha -or $approval.backupSha256 -cne $backup.sha256 -or
+            $approval.acceptanceEvidenceReference -cne $rehearsal.acceptanceEvidenceReference -or $approvedAt -lt $rehearsedAt) {
+            throw 'Country-only approval must cover this exact Country release and follow its rehearsal.'
+        }
+        $countryOnlyApproval = [pscustomobject]@{ sha256 = $countryOnlyReference.sha256; changeReference = $approval.changeReference }
+    } elseif ($Deployment -eq 'Country') {
         $yako = Read-VerifiedRecord $Evidence.yakoAcceptance
         $approval = $Evidence.countryApproval
         Assert-Flags $yako @('accepted','authenticatedBusinessAcceptancePassed')
@@ -224,7 +249,16 @@ function Assert-MazaoDeploymentEvidence($Evidence, [string]$Deployment, [string]
             throw 'Country is deferred until Yako acceptance and subsequent Country approval for this SHA.'
         }
     }
-    return $baseline
+    [pscustomobject]@{ baseline = $baseline; countryOnlyApproval = $countryOnlyApproval }
+}
+
+function Assert-MazaoCutoverApproval($CountryOnlyApproval, $Prepared, $Cutover) {
+    if ((Get-MazaoField $CountryOnlyApproval 'sha256') -cne (Get-MazaoField $Prepared 'countryOnlyApprovalSha256')) {
+        throw 'Release approval differs from the approval used during preparation.'
+    }
+    if ($null -ne $CountryOnlyApproval -and $Cutover.changeReference -cne $CountryOnlyApproval.changeReference) {
+        throw 'Cutover change reference differs from the Country-only approval.'
+    }
 }
 
 function Assert-MazaoCutoverEvidence($Cutover, [string]$Deployment, [string]$CommitSha, [string]$BaselineSha256, $Baseline) {
@@ -251,4 +285,4 @@ function Assert-MazaoCutoverEvidence($Cutover, [string]$Deployment, [string]$Com
     if ($checkpointAt -lt $pausedAt -or $recordedAt -lt $checkpointAt) { throw 'Cutover evidence timestamps are out of order.' }
 }
 
-Export-ModuleMember -Function ConvertFrom-MazaoJson,Get-MazaoDeploymentSpec,Get-MazaoField,Assert-MazaoSha,Get-MazaoConfirmationPhrase,Assert-MazaoBaseline,Assert-MazaoFreshTimestamp,Assert-MazaoLedger,Assert-MazaoContinuity,Assert-MazaoDeploymentEvidence,Assert-MazaoCutoverEvidence
+Export-ModuleMember -Function ConvertFrom-MazaoJson,Get-MazaoDeploymentSpec,Get-MazaoField,Assert-MazaoSha,Get-MazaoConfirmationPhrase,Assert-MazaoBaseline,Assert-MazaoFreshTimestamp,Assert-MazaoLedger,Assert-MazaoContinuity,Assert-MazaoDeploymentEvidence,Assert-MazaoCutoverApproval,Assert-MazaoCutoverEvidence

@@ -129,7 +129,7 @@ try {
         recovery = @{ Yako = $backup }
         rehearsals = @{ Yako = $rehearsal }
     } | ConvertTo-Json -Depth 8 | ConvertFrom-MazaoJson
-    $baseline = Assert-MazaoDeploymentEvidence $evidence Yako $commit
+    $baseline = (Assert-MazaoDeploymentEvidence $evidence Yako $commit).baseline
     Assert-Rejected { Assert-MazaoBaseline $baseline Country } 'does not identify the target'
     $evidence.recovery.Yako.restoreVerified = $false
     Assert-Rejected { Assert-MazaoDeploymentEvidence $evidence Yako $commit } 'restoreVerified'
@@ -237,6 +237,72 @@ try {
     Assert-Rejected { Assert-MazaoDeploymentEvidence $countryEvidence Country $commit } 'subsequent Country approval'
     $countryEvidence.countryApproval.approvedAtUtc = [DateTimeOffset]::UtcNow.ToString('o')
     Assert-MazaoDeploymentEvidence $countryEvidence Country $commit | Out-Null
+
+    $countryOnlyEvidence = @{
+        schemaVersion = 1
+        commitSha = $commit
+        baselines = @{ Country = $countryRef }
+        recovery = @{ Country = $backup }
+        rehearsals = @{ Country = $rehearsal }
+    }
+    $countryOnlyApprovalPath = Join-Path $temp 'country-only-approval.json'
+    $ownerApproval = [ordered]@{
+        schemaVersion = 1
+        deployment = 'Country'
+        commitSha = $commit
+        approved = $true
+        approvedBy = 'fixture owner'
+        approvedAtUtc = [DateTimeOffset]::UtcNow.ToString('o')
+        changeReference = 'fixture Country change'
+        backupSha256 = $backup.sha256
+        acceptanceEvidenceReference = $rehearsal.acceptanceEvidenceReference
+    }
+    function Set-CountryOnlyApproval {
+        $ownerApproval | ConvertTo-Json | Set-Content -LiteralPath $countryOnlyApprovalPath -Encoding UTF8
+        $countryOnlyEvidence.countryOnlyApproval = @{
+            path = $countryOnlyApprovalPath
+            sha256 = (Get-FileHash -LiteralPath $countryOnlyApprovalPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+    }
+    Set-CountryOnlyApproval
+    $verifiedCountry = Assert-MazaoDeploymentEvidence $countryOnlyEvidence Country $commit
+    $prepared = @{ countryOnlyApprovalSha256 = $verifiedCountry.countryOnlyApproval.sha256 }
+    $countryCutover = @{ changeReference = $ownerApproval.changeReference }
+    Assert-MazaoCutoverApproval $verifiedCountry.countryOnlyApproval $prepared $countryCutover
+    Assert-MazaoCutoverApproval $null @{} $countryCutover
+    Assert-Rejected { Assert-MazaoCutoverApproval $null $prepared $countryCutover } 'approval used during preparation'
+    Assert-Rejected { Assert-MazaoCutoverApproval $verifiedCountry.countryOnlyApproval @{} $countryCutover } 'approval used during preparation'
+    Assert-Rejected { Assert-MazaoCutoverApproval $verifiedCountry.countryOnlyApproval $prepared @{ changeReference = 'another change' } } 'change reference differs'
+    Assert-Rejected { Assert-MazaoDeploymentEvidence $countryOnlyEvidence Yako $commit } 'applies to Country only'
+
+    $countryOnlyEvidence.yakoAcceptance = $countryEvidence.yakoAcceptance
+    Assert-Rejected { Assert-MazaoDeploymentEvidence $countryOnlyEvidence Country $commit } 'one Country approval path'
+    $countryOnlyEvidence.Remove('yakoAcceptance')
+    $countryOnlyEvidence.countryOnlyApproval.sha256 = 'c' * 64
+    Assert-Rejected { Assert-MazaoDeploymentEvidence $countryOnlyEvidence Country $commit } 'checksum mismatch'
+    foreach ($case in @(
+        @{ key = 'deployment'; value = 'Yako'; error = 'exact Country release' },
+        @{ key = 'commitSha'; value = 'c' * 40; error = 'exact Country release' },
+        @{ key = 'backupSha256'; value = 'c' * 64; error = 'exact Country release' },
+        @{ key = 'acceptanceEvidenceReference'; value = 'different acceptance'; error = 'exact Country release' },
+        @{ key = 'approvedAtUtc'; value = $now.AddMinutes(-10).ToString('o'); error = 'follow its rehearsal' },
+        @{ key = 'approvedAtUtc'; value = $now.AddDays(-8).ToString('o'); error = 'stale' },
+        @{ key = 'approved'; value = $false; error = 'Required evidence failed: approved' }
+    )) {
+        $original = $ownerApproval[$case.key]
+        $ownerApproval[$case.key] = $case.value
+        Set-CountryOnlyApproval
+        Assert-Rejected { Assert-MazaoDeploymentEvidence $countryOnlyEvidence Country $commit } $case.error
+        $ownerApproval[$case.key] = $original
+    }
+    Set-CountryOnlyApproval
+    $backup.restoreVerified = $false
+    Assert-Rejected { Assert-MazaoDeploymentEvidence $countryOnlyEvidence Country $commit } 'restoreVerified'
+    $backup.restoreVerified = $true
+    $rehearsal.recoveryProcedurePassed = $false
+    Assert-Rejected { Assert-MazaoDeploymentEvidence $countryOnlyEvidence Country $commit } 'recoveryProcedurePassed'
+    $rehearsal.recoveryProcedurePassed = $true
+    Assert-MazaoDeploymentEvidence $countryOnlyEvidence Country $commit | Out-Null
 
     Write-Output 'Release evidence checks passed.'
 } finally {
