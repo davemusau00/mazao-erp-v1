@@ -19,6 +19,8 @@ The snapshot contains API and PWA hashes, database cluster and volume identity, 
 
 Use a candidate at the tip of protected main and the successful push workflow for that exact SHA. The CLI verifies all three artifact records with GitHub, downloads the shared API and selected PWA archives by ID, checks their published digests, and packages them for the activation scripts. It compares the embedded migrations and ordered layer digests with the Git and image manifests. Activation compares the packaged contents with the certified ZIPs again. It also matches the loaded image ID against the certified archive's Docker and OCI IDs. Both migration runs and the application restart use the verified local image ID with image pulls disabled. Keep `prepared.json` and all archives in the preparation directory.
 
+CI rebuilds the Country PWA after the loopback API integration suite, with the API origin unset. A browser test verifies that the resulting release bundle requests authentication from its own origin. Package verification rejects loopback URLs in release JavaScript and rejects the Yako API origin in the Country package. A passing CI artifact digest alone cannot establish the correct API routing.
+
 ~~~powershell
 .\infra\Invoke-MazaoRelease.ps1 Prepare -Deployment Yako -CommitSha $sha -RunId $runId -EvidencePath C:\release-evidence\release.json -OutputPath C:\release-evidence\yako-prepared
 ~~~

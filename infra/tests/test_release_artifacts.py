@@ -186,6 +186,25 @@ class ReleaseArtifactTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("PWA package differs", result.stderr)
 
+    def test_certified_country_pwa_must_not_contain_a_test_or_yako_origin(self):
+        for origin, message in (
+            (b"http://127.0.0.1:4102", "loopback API origin"),
+            (b"https://api.mazaoyako.co.ke", "Yako API origin"),
+        ):
+            with self.subTest(origin=origin):
+                with zipfile.ZipFile(self.pwa_zip, "w") as archive:
+                    for name, content in {**PWA, "assets/app.js": b'const api="' + origin + b'";'}.items():
+                        archive.writestr(name, content)
+                self.pwa_digest = zip_digest(self.pwa_zip)
+                result, api, pwa = self.package("Country")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                result = self.verify_package("Country", api, pwa)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                for path in api.parent.iterdir():
+                    path.unlink()
+                api.parent.rmdir()
+
     def test_packaged_migration_must_match_git_manifest(self):
         result, api, pwa = self.package("Yako")
         self.assertEqual(result.returncode, 0, result.stderr)
