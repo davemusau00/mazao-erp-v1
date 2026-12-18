@@ -185,6 +185,14 @@ function Assert-DatabaseEvidence($Record, $Baseline, [string]$Description) {
 function Assert-MazaoDeploymentEvidence($Evidence, [string]$Deployment, [string]$CommitSha) {
     if ($Evidence.schemaVersion -ne 1 -or $Evidence.commitSha -cne $CommitSha) { throw 'Release evidence does not match the selected SHA.' }
     $countryOnlyReference = Get-MazaoField $Evidence 'countryOnlyApproval'
+    $guestDeferralValue = Get-MazaoField $Evidence 'guestIdentityDeferred'
+    if ($null -ne $guestDeferralValue -and $guestDeferralValue -isnot [bool]) {
+        throw 'guestIdentityDeferred must be an explicit boolean.'
+    }
+    $guestIdentityDeferred = $guestDeferralValue -eq $true
+    if ($guestIdentityDeferred -and ($Deployment -cne 'Country' -or $null -eq $countryOnlyReference)) {
+        throw 'Guest identity deferral requires a Country-only approval.'
+    }
     if ($null -ne $countryOnlyReference -and $Deployment -cne 'Country') {
         throw 'A Country-only approval applies to Country only.'
     }
@@ -197,7 +205,14 @@ function Assert-MazaoDeploymentEvidence($Evidence, [string]$Deployment, [string]
     if ($backup.deployment -cne $Deployment -or $backup.database -cne $spec.Database -or
         $rehearsal.deployment -cne $Deployment -or $rehearsal.commitSha -cne $CommitSha -or
         $rehearsal.backupSha256 -cne $backup.sha256) { throw "$Deployment rehearsal or backup identity mismatch." }
-    Assert-Flags $backup @('encryptedOffHost','restoreVerified','configurationRecoveryVerified','identityKeysRecoveryVerified','financialIntegrityVerified','inventoryIntegrityVerified')
+    $backupFlags = @('encryptedOffHost','restoreVerified','configurationRecoveryVerified','financialIntegrityVerified','inventoryIntegrityVerified')
+    if ($guestIdentityDeferred) {
+        Assert-Flags $backup @('guestIdentityKeysNotApplicable')
+        Assert-Flags $rehearsal @('guestIdentityOperationsDeferred','guestIdentityRowsVerifiedZero')
+    } else {
+        $backupFlags += 'identityKeysRecoveryVerified'
+    }
+    Assert-Flags $backup $backupFlags
     Assert-DatabaseEvidence $backup $baseline 'Restored backup'
     Assert-Flags $rehearsal @('migrationRerunPassed','migrationChecksumsMatched','authenticatedBrowserAcceptancePassed','businessControlsMatched','recoveryProcedurePassed')
     if ($rehearsal.recoveryMode -ceq 'compatible-rollback') {
@@ -227,6 +242,13 @@ function Assert-MazaoDeploymentEvidence($Evidence, [string]$Deployment, [string]
         $approval = Read-VerifiedRecord $countryOnlyReference
         Assert-Flags $approval @('approved')
         Assert-Text $approval @('approvedBy','changeReference','acceptanceEvidenceReference')
+        $approvalGuestDeferral = Get-MazaoField $approval 'guestIdentityDeferred'
+        if ($null -ne $approvalGuestDeferral -and $approvalGuestDeferral -isnot [bool]) {
+            throw 'Country approval guestIdentityDeferred must be an explicit boolean.'
+        }
+        if (($approvalGuestDeferral -eq $true) -ne $guestIdentityDeferred) {
+            throw 'Country-only approval must explicitly match the guest identity deferral.'
+        }
         Assert-MazaoSha $approval.backupSha256
         $approvedAt = Assert-MazaoFreshTimestamp $approval.approvedAtUtc 'Country-only approval' 168
         if ($approval.schemaVersion -ne 1 -or $approval.deployment -cne 'Country' -or
@@ -234,7 +256,7 @@ function Assert-MazaoDeploymentEvidence($Evidence, [string]$Deployment, [string]
             $approval.acceptanceEvidenceReference -cne $rehearsal.acceptanceEvidenceReference -or $approvedAt -lt $rehearsedAt) {
             throw 'Country-only approval must cover this exact Country release and follow its rehearsal.'
         }
-        $countryOnlyApproval = [pscustomobject]@{ sha256 = $countryOnlyReference.sha256; changeReference = $approval.changeReference }
+        $countryOnlyApproval = [pscustomobject]@{ sha256 = $countryOnlyReference.sha256; changeReference = $approval.changeReference; guestIdentityDeferred = $guestIdentityDeferred }
     } elseif ($Deployment -eq 'Country') {
         $yako = Read-VerifiedRecord $Evidence.yakoAcceptance
         $approval = $Evidence.countryApproval
@@ -249,19 +271,32 @@ function Assert-MazaoDeploymentEvidence($Evidence, [string]$Deployment, [string]
             throw 'Country is deferred until Yako acceptance and subsequent Country approval for this SHA.'
         }
     }
-    [pscustomobject]@{ baseline = $baseline; countryOnlyApproval = $countryOnlyApproval }
+    [pscustomobject]@{ baseline = $baseline; countryOnlyApproval = $countryOnlyApproval; guestIdentityDeferred = $guestIdentityDeferred }
 }
 
 function Assert-MazaoCutoverApproval($CountryOnlyApproval, $Prepared, $Cutover) {
     if ((Get-MazaoField $CountryOnlyApproval 'sha256') -cne (Get-MazaoField $Prepared 'countryOnlyApprovalSha256')) {
         throw 'Release approval differs from the approval used during preparation.'
     }
+    $approvedGuestDeferral = (Get-MazaoField $CountryOnlyApproval 'guestIdentityDeferred') -eq $true
+    $preparedGuestDeferral = (Get-MazaoField $Prepared 'guestIdentityDeferred') -eq $true
+    $cutoverGuestDeferral = (Get-MazaoField $Cutover 'guestIdentityDeferred') -eq $true
+    if ($approvedGuestDeferral -ne $preparedGuestDeferral -or $preparedGuestDeferral -ne $cutoverGuestDeferral) {
+        throw 'Guest identity deferral differs between approval, preparation and cutover.'
+    }
     if ($null -ne $CountryOnlyApproval -and $Cutover.changeReference -cne $CountryOnlyApproval.changeReference) {
         throw 'Cutover change reference differs from the Country-only approval.'
     }
 }
 
-function Assert-MazaoCutoverEvidence($Cutover, [string]$Deployment, [string]$CommitSha, [string]$BaselineSha256, $Baseline) {
+function Assert-MazaoCutoverEvidence($Cutover, [string]$Deployment, [string]$CommitSha, [string]$BaselineSha256, $Baseline, [bool]$GuestIdentityDeferred = $false) {
+    $cutoverGuestDeferral = Get-MazaoField $Cutover 'guestIdentityDeferred'
+    if ($null -ne $cutoverGuestDeferral -and $cutoverGuestDeferral -isnot [bool]) {
+        throw 'Cutover guestIdentityDeferred must be an explicit boolean.'
+    }
+    if (($cutoverGuestDeferral -eq $true) -ne $GuestIdentityDeferred) {
+        throw 'Cutover guest identity deferral differs from the approved release.'
+    }
     if ($Cutover.schemaVersion -ne 1 -or $Cutover.deployment -cne $Deployment -or
         $Cutover.commitSha -cne $CommitSha -or $Cutover.finalBaseline.sha256 -cne $BaselineSha256) {
         throw 'Cutover record does not match the release or final baseline.'

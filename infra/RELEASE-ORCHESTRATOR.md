@@ -2,6 +2,8 @@
 
 Use Windows PowerShell 5.1, Git, Python 3.11 or newer, authenticated GitHub CLI, and OpenSSH with the VPS host key already trusted. Store evidence and packages in a restricted directory outside Git. The standard order on 38.247.142.209 starts with Yako and requires separate Country approval after Yako passes business acceptance. An owner can approve an independent Country release using the Country-only approval described below.
 
+Country may be released with guest identity operations explicitly deferred. The API can start without guest identity keys, but hotel arrivals/check-in that require registration remain unavailable until the owner approves the property policy and the keys are securely configured. Existing guest identity data or a partial guest-registration schema blocks this deferral. Yako and all non-deferred releases continue to require recoverable guest identity keys.
+
 ## Inspect
 
 Run the read-only capture for each deployment. Choose a new output file in an existing directory.
@@ -32,8 +34,8 @@ The release record contains operator attestations backed by independent evidence
 | --- | --- |
 | schemaVersion, commitSha | Integer 1 and the full candidate SHA |
 | baselines.Yako, baselines.Country | Absolute path and sha256 of each inspection snapshot. The selected snapshot must be at most 24 hours old. |
-| recovery.Yako, recovery.Country | deployment, database, sha256 of encrypted backup, objectVersion, completedAtUtc and restoreEvidenceReference. Include the source cluster systemIdentifier, volumeName, migrationLedger and businessControlsSha256 from the backup snapshot. Set encryptedOffHost, restoreVerified, configurationRecoveryVerified, identityKeysRecoveryVerified, financialIntegrityVerified and inventoryIntegrityVerified to true once verified. |
-| rehearsals.Yako, rehearsals.Country | deployment, commitSha, backupSha256, businessControlsSha256, completedAtUtc, isolatedEnvironment, acceptanceEvidenceReference, rollbackEvidenceReference and recoveryMode. Set migrationRerunPassed, migrationChecksumsMatched, authenticatedBrowserAcceptancePassed, businessControlsMatched and recoveryProcedurePassed to true once verified. For compatible-rollback, set previousApiCompatible and include previousApiSourceSha, previousApiImageId, previousComposeSha256 and previousEnvironmentSha256 for the tested predecessor. Use forward-recovery when the tested procedure proceeds forward. |
+| recovery.Yako, recovery.Country | deployment, database, sha256 of encrypted backup, objectVersion, completedAtUtc and restoreEvidenceReference. Include the source cluster systemIdentifier, volumeName, migrationLedger and businessControlsSha256 from the backup snapshot. Set encryptedOffHost, restoreVerified, configurationRecoveryVerified, financialIntegrityVerified and inventoryIntegrityVerified to true once verified. Normally also require identityKeysRecoveryVerified. Only for an explicitly deferred Country release, set guestIdentityKeysNotApplicable after verifying no guest identity rows exist and guest keys are absent. |
+| rehearsals.Yako, rehearsals.Country | deployment, commitSha, backupSha256, businessControlsSha256, completedAtUtc, isolatedEnvironment, acceptanceEvidenceReference, rollbackEvidenceReference and recoveryMode. Set migrationRerunPassed, migrationChecksumsMatched, authenticatedBrowserAcceptancePassed, businessControlsMatched and recoveryProcedurePassed to true once verified. For compatible-rollback, set previousApiCompatible and include previousApiSourceSha, previousApiImageId, previousComposeSha256 and previousEnvironmentSha256 for the tested predecessor. Use forward-recovery when the tested procedure proceeds forward. A deferred Country release also requires guestIdentityOperationsDeferred and guestIdentityRowsVerifiedZero. |
 | yakoAcceptance | For the standard Country sequence, absolute path and sha256 of a Yako acceptance record with deployment, commitSha, acceptedBy, acceptedAtUtc, releaseEvidenceReference and both accepted and authenticatedBusinessAcceptancePassed set to true. |
 | countryApproval | For the standard Country sequence, approved, approvedBy, approvedAtUtc, changeReference and commitSha. Approval must follow Yako acceptance. |
 | countryOnlyApproval | For an independently approved Country release, absolute path and sha256 of the owner decision described below. Omit yakoAcceptance and countryApproval for that release. |
@@ -54,6 +56,17 @@ directory and add its absolute `path` and lowercase `sha256` as
 `countryOnlyApproval` in the release record. Prepare stores the decision digest.
 Activate requires the same approved decision and the same `changeReference` in
 the cutover record.
+
+For a Country release that defers guest identity, the owner decision must also
+contain `guestIdentityDeferred: true`, and the release record must contain the
+same boolean. Remote preflight verifies that neither guest key is set and that
+guest identity tables are absent or all present and empty. The rehearsal must
+record that guest operations were deferred and guest identity rows were verified
+zero. Do not configure a placeholder policy or collect guest identity details
+during this release. Before enabling guest registration later, the owner must
+approve accepted document types, the privacy notice and consent wording, and the
+retention/deletion period; then configure and separately back up the guest
+identity keyring.
 
 ## Activate
 
@@ -93,7 +106,7 @@ Pause business writes through technical and authenticated acceptance. Reconcile 
 | finalCheckpoint | complete and encryptedOffHost true, sha256, objectVersion and createdAtUtc. Include the source systemIdentifier, volumeName, migrationLedger and businessControlsSha256 for this checkpoint. They must match the final baseline. |
 | activationScript | Exact path and sha256 of the reviewed script installed under the selected deployment directory |
 
-The installed script must match the reviewed LF file. Review any required installed script and Compose changes before preparing the final baseline. Retain the existing credential and guest identity keys. Protect the separate key recovery material.
+The installed script must match the reviewed LF file. Review any required installed script and Compose changes before preparing the final baseline. Retain the existing credential and guest identity keys. For the explicitly approved Country deferral, verify guest key settings remain unset and no guest identity rows exist; protect separate key recovery material if keys are configured.
 
 ~~~powershell
 .\infra\Invoke-MazaoRelease.ps1 Activate -Deployment Yako -CommitSha $sha -RunId $runId -EvidencePath C:\release-evidence\release.json -PreparedPath C:\release-evidence\yako-prepared\prepared.json -CutoverPath C:\release-evidence\yako-cutover.json -OutputPath C:\release-evidence\yako-after.json -ConfirmProductionActivation

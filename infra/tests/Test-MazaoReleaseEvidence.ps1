@@ -304,6 +304,48 @@ try {
     $rehearsal.recoveryProcedurePassed = $true
     Assert-MazaoDeploymentEvidence $countryOnlyEvidence Country $commit | Out-Null
 
+    $countryOnlyEvidence.guestIdentityDeferred = $true
+    $backup.identityKeysRecoveryVerified = $false
+    $backup.guestIdentityKeysNotApplicable = $true
+    $rehearsal.guestIdentityOperationsDeferred = $true
+    $rehearsal.guestIdentityRowsVerifiedZero = $true
+    $ownerApproval.guestIdentityDeferred = $true
+    Set-CountryOnlyApproval
+    $verifiedDeferredCountry = Assert-MazaoDeploymentEvidence $countryOnlyEvidence Country $commit
+    $deferredPrepared = @{
+        countryOnlyApprovalSha256 = $verifiedDeferredCountry.countryOnlyApproval.sha256
+        guestIdentityDeferred = $true
+    }
+    $deferredApproval = @{
+        changeReference = $ownerApproval.changeReference
+        guestIdentityDeferred = $true
+    }
+    Assert-MazaoCutoverApproval $verifiedDeferredCountry.countryOnlyApproval $deferredPrepared $deferredApproval
+    Assert-Rejected { Assert-MazaoCutoverApproval $verifiedDeferredCountry.countryOnlyApproval $deferredPrepared @{ changeReference = $ownerApproval.changeReference } } 'deferral differs'
+
+    $deferredCutover = $cutover | ConvertTo-Json -Depth 10 | ConvertFrom-MazaoJson
+    $deferredCutover.deployment = 'Country'
+    $deferredCutover | Add-Member -NotePropertyName guestIdentityDeferred -NotePropertyValue $true
+    $deferredCutover.finalBaseline.sha256 = $countryRef.sha256
+    $deferredCutover.finalCheckpoint.systemIdentifier = $country.database.systemIdentifier
+    $deferredCutover.finalCheckpoint.volumeName = $country.database.volumeName
+    $deferredCutover.finalCheckpoint.migrationLedger = $ledger
+    Assert-MazaoCutoverEvidence $deferredCutover Country $commit $countryRef.sha256 $country $true
+    Assert-Rejected { Assert-MazaoCutoverEvidence $deferredCutover Country $commit $countryRef.sha256 $country } 'differs from the approved release'
+    $deferredCutover.guestIdentityDeferred = $false
+    Assert-Rejected { Assert-MazaoCutoverEvidence $deferredCutover Country $commit $countryRef.sha256 $country $true } 'differs from the approved release'
+    $deferredCutover.guestIdentityDeferred = $true
+
+    $backup.guestIdentityKeysNotApplicable = $false
+    Assert-Rejected { Assert-MazaoDeploymentEvidence $countryOnlyEvidence Country $commit } 'guestIdentityKeysNotApplicable'
+    $backup.guestIdentityKeysNotApplicable = $true
+    $rehearsal.guestIdentityRowsVerifiedZero = $false
+    Assert-Rejected { Assert-MazaoDeploymentEvidence $countryOnlyEvidence Country $commit } 'guestIdentityRowsVerifiedZero'
+    $rehearsal.guestIdentityRowsVerifiedZero = $true
+    $ownerApproval.guestIdentityDeferred = $false
+    Set-CountryOnlyApproval
+    Assert-Rejected { Assert-MazaoDeploymentEvidence $countryOnlyEvidence Country $commit } 'explicitly match the guest identity deferral'
+
     Write-Output 'Release evidence checks passed.'
 } finally {
     foreach ($file in Get-ChildItem -LiteralPath $temp -File) {

@@ -173,6 +173,7 @@ if ($Action -eq 'Prepare') {
         apiRootFsDiffIds = @($packageMetadata.apiRootFsDiffIds)
         pwaIndexSha256 = $packageMetadata.pwaIndexSha256
         pwaTreeSha256 = $packageMetadata.pwaTreeSha256
+        guestIdentityDeferred = [bool]$verifiedEvidence.guestIdentityDeferred
     }
     if ($null -ne $verifiedEvidence.countryOnlyApproval) {
         $prepared.countryOnlyApprovalSha256 = $verifiedEvidence.countryOnlyApproval.sha256
@@ -193,6 +194,9 @@ if ($prepared.schemaVersion -ne 1 -or $prepared.deployment -cne $Deployment -or
     $prepared.commitSha -cne $CommitSha -or $prepared.runId -ne $RunId) {
     throw 'Prepared release does not match the chosen target and workflow.'
 }
+if (($prepared.guestIdentityDeferred -eq $true) -ne ([bool]$verifiedEvidence.guestIdentityDeferred)) {
+    throw 'Prepared guest identity deferral differs from verified release evidence.'
+}
 foreach ($name in $hostedArtifacts.Keys) {
     $expected = $hostedArtifacts[$name]
     $actual = Get-MazaoField $prepared.hostedArtifacts $name
@@ -206,7 +210,7 @@ $finalBaselineSha = Get-Sha256 $finalBaselinePath
 if ($cutover.finalBaseline.sha256 -cne $finalBaselineSha) { throw 'Final baseline file checksum mismatch.' }
 $finalBaseline = Read-Record $finalBaselinePath
 Assert-MazaoBaseline $finalBaseline $Deployment
-Assert-MazaoCutoverEvidence $cutover $Deployment $CommitSha $finalBaselineSha $finalBaseline
+Assert-MazaoCutoverEvidence $cutover $Deployment $CommitSha $finalBaselineSha $finalBaseline ([bool]$verifiedEvidence.guestIdentityDeferred)
 Assert-MazaoCutoverApproval $verifiedEvidence.countryOnlyApproval $prepared $cutover
 Assert-MazaoFreshTimestamp $finalBaseline.capturedAtUtc 'Final baseline' 2 | Out-Null
 if ([DateTimeOffset]$finalBaseline.capturedAtUtc -lt [DateTimeOffset]$cutover.writesPausedAtUtc -or
@@ -273,6 +277,7 @@ $payload = @{
     expectedApiRootFsDiffIds = @($prepared.apiRootFsDiffIds)
     expectedApiImageIds = @($prepared.apiImageIds)
     recoveryMode = (Get-MazaoField $evidence.rehearsals $Deployment).recoveryMode
+    guestIdentityDeferred = [bool]$verifiedEvidence.guestIdentityDeferred
 }
 $fresh = Get-LiveBaseline
 Assert-MazaoContinuity $finalBaseline $fresh $Deployment
@@ -281,7 +286,7 @@ Invoke-RemoteHelper 'mazao-release-remote.py' $payload 'preflight' | Out-Null
 $phrase = Get-MazaoConfirmationPhrase $Deployment $CommitSha
 Write-Host "Target $($spec.Origin), DB $($spec.Database), volume $($spec.Volume), GitHub run $RunId."
 if ((Read-Host "Type $phrase to activate") -cne $phrase) { throw 'Activation confirmation did not match.' }
-Assert-MazaoCutoverEvidence $cutover $Deployment $CommitSha $finalBaselineSha $finalBaseline
+Assert-MazaoCutoverEvidence $cutover $Deployment $CommitSha $finalBaselineSha $finalBaseline ([bool]$verifiedEvidence.guestIdentityDeferred)
 Invoke-RemoteHelper 'mazao-release-remote.py' $payload 'stage-dir' | Out-Null
 $stagePath = "/srv/$($spec.Project)/incoming/.orchestrator-$CommitSha-$($payload.stagingNonce)"
 & scp @sshOptions $apiPackage "$($server):$stagePath/api.part"
@@ -292,7 +297,7 @@ if ($LASTEXITCODE -ne 0) { throw 'PWA upload did not finish. Inspect staged file
 try {
     $fresh = Get-LiveBaseline
     Assert-MazaoContinuity $finalBaseline $fresh $Deployment
-    Assert-MazaoCutoverEvidence $cutover $Deployment $CommitSha $finalBaselineSha $finalBaseline
+    Assert-MazaoCutoverEvidence $cutover $Deployment $CommitSha $finalBaselineSha $finalBaseline ([bool]$verifiedEvidence.guestIdentityDeferred)
     if ($null -ne $verifiedEvidence.countryOnlyApproval) {
         $verifiedEvidence = Assert-MazaoDeploymentEvidence $evidence $Deployment $CommitSha
         Assert-MazaoCutoverApproval $verifiedEvidence.countryOnlyApproval $prepared $cutover
