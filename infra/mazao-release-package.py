@@ -254,7 +254,14 @@ with tarfile.open(pwa_path, "r:gz") as archive:
         key = path.as_posix().encode("utf8")
         if key in files:
             raise ValueError("Duplicate PWA file.")
-        files[key] = hashlib.file_digest(archive.extractfile(entry), "sha256").hexdigest()
+        with archive.extractfile(entry) as source:
+            content = source.read()
+        if path.suffix == ".js":
+            if re.search(rb"https?://(?:localhost|127\.[0-9.]+|\[::1\])(?=[:/\"'`]|$)", content, re.IGNORECASE):
+                raise ValueError("PWA package contains a loopback API origin.")
+            if deployment == "Country" and b"https://api.mazaoyako.co.ke" in content:
+                raise ValueError("Country PWA package contains the Yako API origin.")
+        files[key] = hashlib.sha256(content).hexdigest()
 
 if b"index.html" not in files or not any(name.startswith(b"assets/") for name in files):
     raise ValueError("PWA archive lacks required build output.")

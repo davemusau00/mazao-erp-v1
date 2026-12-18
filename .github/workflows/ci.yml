@@ -65,6 +65,13 @@ jobs:
         env:
           MAZAO_E2E_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/mazao_test
         run: VITE_API_ALLOW_HTTP_LOOPBACK=true VITE_API_BASE_URL=http://127.0.0.1:4102 bun run test:integration
+      - name: Rebuild and verify the Country same-origin release PWA
+        env:
+          VITE_API_BASE_URL: ''
+          VITE_API_ALLOW_HTTP_LOOPBACK: 'false'
+        run: |
+          bun run build
+          bunx playwright test --config playwright.config.ts e2e/release-origin.spec.ts
       - name: Build and verify the Mazao Yako API-subdomain PWA
         run: |
           VITE_API_BASE_URL=https://api.mazaoyako.co.ke bun run build -- --outDir dist-mazaoyako
