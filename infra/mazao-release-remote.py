@@ -15,6 +15,9 @@ mode, encoded = sys.argv[1:]
 args = json.loads(base64.b64decode(encoded))
 deployment = args["deployment"]
 projects = {"Yako": ("mazaoyako", 4102, "tar"), "Country": ("mazao", 4101, "zip")}
+guest_identity_deferred = args.get("guestIdentityDeferred", False)
+if not isinstance(guest_identity_deferred, bool) or (guest_identity_deferred and deployment != "Country"):
+    raise SystemExit("Guest identity deferral must be an explicit Country-only choice.")
 if mode not in {"preflight", "stage-dir", "activate"} or deployment not in projects:
     raise SystemExit("Unsupported release operation.")
 project, port, suffix = projects[deployment]
@@ -71,6 +74,22 @@ def capture(command, label):
     if result.returncode:
         raise RuntimeError(f"{label} failed (exit {result.returncode}).")
     return result.stdout.strip()
+
+def validate_guest_identity_deferral(target, requested, environment, table_names, guest_rows):
+    if not isinstance(requested, bool) or not requested or target != "Country":
+        raise RuntimeError("Guest identity deferral is valid only for an explicitly deferred Country release.")
+    if environment.get("GUEST_IDENTITY_KEYS") or environment.get("GUEST_IDENTITY_ACTIVE_KEY"):
+        raise RuntimeError("Guest identity deferral requires both guest key settings to remain unset.")
+    required_tables = {
+        "hospitality.guest_registration_policies", "hospitality.guest_registrations",
+        "hospitality.guest_registration_occupants", "hospitality.guest_registration_revisions",
+        "system.guest_registration_operations",
+    }
+    present = set(table_names)
+    if present and present != required_tables:
+        raise RuntimeError("Guest registration schema is partial; deferral is unsafe.")
+    if present and guest_rows != 0:
+        raise RuntimeError("Guest registration data exists; preserve its identity keys before release.")
 
 def assert_country_write_pause():
     marker_dir = Path("/var/lib/mazao-country")
@@ -196,16 +215,37 @@ exec psql -X -qAt -F '|' -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB
             raise RuntimeError(f"API configuration would replace an existing {key}.")
     if not re.fullmatch(r"[a-fA-F0-9]{64}", environment.get("CREDENTIAL_FINGERPRINT_KEY") or ""):
         raise RuntimeError("The credential fingerprint key is missing or invalid in the candidate Compose environment.")
-    try:
-        guest_keys = json.loads(environment.get("GUEST_IDENTITY_KEYS") or "{}")
-        active_key = environment.get("GUEST_IDENTITY_ACTIVE_KEY")
-        if not isinstance(guest_keys, dict) or not guest_keys or active_key not in guest_keys:
-            raise ValueError()
-        if any(re.fullmatch(r"[-A-Za-z0-9_]{1,40}", version) is None or not isinstance(key, str)
-               or re.fullmatch(r"[a-fA-F0-9]{64}", key) is None for version, key in guest_keys.items()):
-            raise ValueError()
-    except (TypeError, ValueError):
-        raise RuntimeError("The reviewed Compose configuration needs recoverable guest identity keys.") from None
+    if guest_identity_deferred:
+        table_query = ("PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=30000' "
+            "psql -X -qAt -v ON_ERROR_STOP=1 -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" "
+            "-c \"SELECT COALESCE(string_agg(table_schema || '.' || table_name, ',' ORDER BY table_schema, table_name), '') "
+            "FROM information_schema.tables WHERE table_type='BASE TABLE' AND ((table_schema='hospitality' AND table_name IN ('guest_registration_policies','guest_registrations','guest_registration_occupants','guest_registration_revisions')) OR (table_schema='system' AND table_name='guest_registration_operations'))\"")
+        table_text = capture(compose + ["exec", "-T", "db", "sh", "-c", table_query], "Guest identity schema query")
+        table_names = table_text.split(",") if table_text else []
+        guest_rows = 0
+        if table_names:
+            if set(table_names) != {
+                "hospitality.guest_registration_policies", "hospitality.guest_registrations",
+                "hospitality.guest_registration_occupants", "hospitality.guest_registration_revisions",
+                "system.guest_registration_operations",
+            }:
+                raise RuntimeError("Guest registration schema is partial; deferral is unsafe.")
+            count_query = ("PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=30000' "
+                "psql -X -qAt -v ON_ERROR_STOP=1 -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" "
+                "-c \"SELECT (SELECT count(*) FROM hospitality.guest_registration_policies) + (SELECT count(*) FROM hospitality.guest_registrations) + (SELECT count(*) FROM hospitality.guest_registration_occupants) + (SELECT count(*) FROM hospitality.guest_registration_revisions) + (SELECT count(*) FROM system.guest_registration_operations)\"")
+            guest_rows = int(capture(compose + ["exec", "-T", "db", "sh", "-c", count_query], "Guest identity row count"))
+        validate_guest_identity_deferral(deployment, guest_identity_deferred, environment, table_names, guest_rows)
+    else:
+        try:
+            guest_keys = json.loads(environment.get("GUEST_IDENTITY_KEYS") or "{}")
+            active_key = environment.get("GUEST_IDENTITY_ACTIVE_KEY")
+            if not isinstance(guest_keys, dict) or not guest_keys or active_key not in guest_keys:
+                raise ValueError()
+            if any(re.fullmatch(r"[-A-Za-z0-9_]{1,40}", version) is None or not isinstance(key, str)
+                   or re.fullmatch(r"[a-fA-F0-9]{64}", key) is None for version, key in guest_keys.items()):
+                raise ValueError()
+        except (TypeError, ValueError):
+            raise RuntimeError("The reviewed Compose configuration needs recoverable guest identity keys.") from None
 
 def assert_collision_free():
     for item in (api_final, pwa_final, static / "releases" / sha, static / "releases" / f".{sha}.staging",

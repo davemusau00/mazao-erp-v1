@@ -142,9 +142,8 @@ jobs:
             grep -q 'CREDENTIAL_FINGERPRINT_KEY must be configured' "$RUNNER_TEMP/mazao-config-rejection.log"
           done
           credential_key=$(openssl rand -hex 32)
-          identity_key=$(openssl rand -hex 32)
-          identity_keys=$(printf '{"v1":"%s"}' "$identity_key")
-          docker run -d --name mazao-api-smoke --network host --read-only --tmpfs /tmp:rw,nosuid,size=64m -e DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/mazao_image_test -e APP_ORIGINS=https://mazao.davemusau.co.ke -e CREDENTIAL_FINGERPRINT_KEY="$credential_key" -e GUEST_IDENTITY_KEYS="$identity_keys" -e GUEST_IDENTITY_ACTIVE_KEY=v1 "$IMAGE"
+          # Guest identity is intentionally deferred in this smoke run; core API readiness must not require its keyring.
+          docker run -d --name mazao-api-smoke --network host --read-only --tmpfs /tmp:rw,nosuid,size=64m -e DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/mazao_image_test -e APP_ORIGINS=https://mazao.davemusau.co.ke -e CREDENTIAL_FINGERPRINT_KEY="$credential_key" "$IMAGE"
           trap 'docker logs mazao-api-smoke; docker rm -f mazao-api-smoke' EXIT
           curl --retry 12 --retry-delay 2 --retry-connrefused --fail http://127.0.0.1:4101/api/v1/health/ready
           docker exec mazao-api-smoke bun -e '

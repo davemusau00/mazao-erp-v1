@@ -1,4 +1,5 @@
 import hashlib
+import ast
 from io import BytesIO
 import json
 from pathlib import Path
@@ -224,6 +225,55 @@ class CountryWritePauseContractTests(unittest.TestCase):
         allowed = config.split("$request_method ~ ^(", 1)[1].split(")$", 1)[0].split("|")
         self.assertEqual(allowed, ["GET", "HEAD", "OPTIONS"])
         self.assertTrue({"POST", "PUT", "PATCH", "DELETE"}.isdisjoint(allowed))
+
+
+class GuestIdentityDeferralTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        source = (INFRA / "mazao-release-remote.py").read_text(encoding="utf-8")
+        module = ast.parse(source)
+        function = next(
+            node for node in module.body
+            if isinstance(node, ast.FunctionDef) and node.name == "validate_guest_identity_deferral"
+        )
+        namespace = {}
+        isolated = ast.Module(body=[function], type_ignores=[])
+        exec(compile(isolated, str(INFRA / "mazao-release-remote.py"), "exec"), namespace)
+        cls.validate = staticmethod(namespace["validate_guest_identity_deferral"])
+        cls.tables = {
+            "hospitality.guest_registration_policies", "hospitality.guest_registrations",
+            "hospitality.guest_registration_occupants", "hospitality.guest_registration_revisions",
+            "system.guest_registration_operations",
+        }
+
+    def test_country_deferral_accepts_absent_schema_or_empty_complete_schema(self):
+        environment = {"GUEST_IDENTITY_KEYS": "", "GUEST_IDENTITY_ACTIVE_KEY": ""}
+        self.validate("Country", True, environment, [], 0)
+        self.validate("Country", True, environment, self.tables, 0)
+
+    def test_deferral_rejects_wrong_target_or_missing_explicit_choice(self):
+        environment = {"GUEST_IDENTITY_KEYS": "", "GUEST_IDENTITY_ACTIVE_KEY": ""}
+        for target, requested in (("Yako", True), ("Country", False), ("Country", "true")):
+            with self.subTest(target=target, requested=requested):
+                with self.assertRaises(RuntimeError):
+                    self.validate(target, requested, environment, [], 0)
+
+    def test_deferral_rejects_existing_keys_partial_schema_or_any_identity_rows(self):
+        with self.assertRaisesRegex(RuntimeError, "key settings"):
+            self.validate("Country", True, {"GUEST_IDENTITY_KEYS": "configured"}, [], 0)
+        with self.assertRaisesRegex(RuntimeError, "partial"):
+            self.validate("Country", True, {}, ["hospitality.guest_registrations"], 0)
+        with self.assertRaisesRegex(RuntimeError, "data exists"):
+            self.validate("Country", True, {}, self.tables, 1)
+
+    def test_country_preflight_reads_guest_schema_and_rows_before_activation(self):
+        remote = (INFRA / "mazao-release-remote.py").read_text(encoding="utf-8")
+        validate = remote.split("def validate_target():", 1)[1].split("def assert_collision_free():", 1)[0]
+        self.assertIn("if guest_identity_deferred:", validate)
+        self.assertIn("information_schema.tables", validate)
+        self.assertIn("guest_registration_operations", validate)
+        self.assertIn("SELECT (SELECT count(*)", validate)
+        self.assertIn("validate_guest_identity_deferral(deployment, guest_identity_deferred", validate)
 
 
 if __name__ == "__main__":
