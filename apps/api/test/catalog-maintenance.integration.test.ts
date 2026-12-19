@@ -88,6 +88,30 @@ else{
       denied(await submit(owner,'catalog.product.create',{sku:row.sku.toLowerCase(),name:'Identity reuse',baseUnit:'each',currency:'KES',sellingPriceMinor:500,costPriceMinor:400,taxRateBps:0}),'CATALOG_IDENTITY_CONFLICT');
       assert.equal((await activate(owner,await product(owner,row.id),true)).status,'CONFIRMED');
     });
+    await t.test('catalog history is paginated and restricted to authorized outlet members', async () => {
+      const owner = await fixture();
+      const cashier = await actor(owner, 'cashier');
+      const otherOutlet = await actor(await scope(owner.tenantId));
+      const otherTenant = await fixture();
+      const item = await create(owner, { name: 'History fixture' });
+      const outcome = await update(owner, item, { sellingPriceMinor: 725, reason: 'Reviewed price change' });
+      assert.equal(outcome.status, 'CONFIRMED');
+      await create(otherOutlet, { name: 'Foreign outlet fixture' });
+      await create(otherTenant, { name: 'Foreign tenant fixture' });
+      const first = await read(owner, '/catalog/history?limit=1&q=History%20fixture');
+      assert.equal(first.page.totalCount, 2);
+      assert.equal(first.events.length, 1);
+      assert.equal(first.events[0].action, 'catalog.product.update');
+      assert.equal(first.events[0].details.reason, 'Reviewed price change');
+      assert.equal(first.events[0].details.before.selling_price_minor, '500');
+      assert.equal(first.events[0].details.after.sellingPriceMinor, 725);
+      const next = await read(owner, `/catalog/history?limit=1&q=History%20fixture&after=${first.page.nextCursor}`);
+      assert.equal(next.events[0].action, 'catalog.product.create');
+      const all = await read(owner, '/catalog/history');
+      assert.equal(all.page.totalCount, 2);
+      assert.equal((await app.inject({ url: '/api/v1/catalog/history', headers: cashier.headers })).statusCode, 403);
+      assert.equal((await app.inject({ url: `/api/v1/catalog/history?q=History%20fixture&after=${first.page.nextCursor}`, headers: otherOutlet.headers })).statusCode, 400);
+    });
     await t.test('mixed-case concurrent creation and barcode conflicts cannot duplicate catalog identity',async()=>{
       const owner=await fixture(),sku='Mixed-'+randomUUID().slice(0,8),base={sku,name:'Case identity',baseUnit:'each',currency:'KES',sellingPriceMinor:500,costPriceMinor:400,taxRateBps:0};
       const races=await Promise.all([submit(owner,'catalog.product.create',base),submit(owner,'catalog.product.create',{...base,sku:sku.toUpperCase()})]);

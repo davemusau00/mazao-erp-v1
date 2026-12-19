@@ -59,6 +59,7 @@ export interface BackendConfiguration {
 export type BackendBusinessConfigurationInput=Omit<BackendBusinessConfiguration,'id'|'version'>;
 export type BackendOutletConfigurationInput=Omit<BackendOutletConfiguration,'id'|'version'|'active'>;
 export interface BackendProduct { id:string;sku:string;name:string;unit:string;currency:string;sellingPriceMinor:number;costPriceMinor?:number;inventoryValueMinor?:string|null;taxRateBps:number;quantity:string|null;version:number|null;balanceVersion?:number|null;productVersion?:number;barcode?:string|null;category?:string;categoryId?:string|null;reorderLevel?:string;active?:boolean;itemKind?:CatalogItemKind;stockTracked?:boolean }
+export interface CatalogHistoryEvent { id: string; timestamp: string; action: string; commandId: string | null; actorName: string | null; itemName: string | null; sku: string | null; details: Record<string, unknown> }
 export interface BackendCatalogCategory {id:string;name:string;active:boolean;version:number;mergedInto?:string|null;productCount:number;activeProductCount:number}
 export interface BackendCatalogReadOptions {includeArchived?:boolean}
 export interface BackendCatalogProductUpdate {productId:string;name:string;sellingPriceMinor:number;costPriceMinor:number;taxRateBps:number;category:string;barcode:string|null;reorderLevel:string;reason:string}
@@ -655,6 +656,7 @@ class ApiClient {
     return this.submitCommand({protocolVersion:1,commandId,tenantId:session.tenant.id,deviceId:session.deviceId,type:'configuration.outlet.update',occurredAt:new Date().toISOString(),expectedVersions:{['outlet:'+session.outlet.id]:version},payload:input});
   }
   listCatalog(signal?:AbortSignal,options:BackendCatalogReadOptions={}){return this.requestArray<{items:BackendProduct[]}>('/catalog/items'+(options.includeArchived?'?includeArchived=true':''),'items',signal)}
+  listCatalogHistory(signal?: AbortSignal, options: HistoryOptions = {}) { return this.requestArray<{ events: CatalogHistoryEvent[]; page: HistoryPage }>(historyUrl('/catalog/history', options), 'events', signal); }
   listCatalogCategories(signal?:AbortSignal,options:BackendCatalogReadOptions={}){return this.requestArray<{categories:BackendCatalogCategory[]}>('/catalog/categories'+(options.includeArchived?'?includeArchived=true':''),'categories',signal)}
   private catalogCommand(type:string,payload:Record<string,unknown>,expectedVersions:Record<string,number>,commandId:string){
     const session=this.session;if(!session)throw new Error('Sign in before changing the catalogue.');
