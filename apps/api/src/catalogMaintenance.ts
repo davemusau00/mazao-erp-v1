@@ -4,6 +4,7 @@ import { inReadSnapshot } from './db.js';
 import { DomainError, ROLE_PERMISSIONS, type ApiSession, type CommandEnvelope } from './contracts.js';
 import { normalizeCatalogCategoryName, normalizeCatalogProductUpdate, normalizeCatalogReason } from './catalogValidation.js';
 import { isStockTracked, normalizeItemKind, requireCatalogCapability, requireItemKindCapability, type ItemKind } from './itemKinds.js';
+import { readHistoryPage, type HistoryQuery } from './historyPagination.js';
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function id(value:unknown,label:string):string {
@@ -233,5 +234,27 @@ export async function listCatalogCategories(session:ApiSession,query:Record<stri
       FROM catalog.categories c LEFT JOIN catalog.products p ON p.tenant_id=c.tenant_id AND p.outlet_id=c.outlet_id AND p.category_id=c.id
       WHERE c.tenant_id=$1 AND c.outlet_id=$2 AND (c.active OR $3::boolean) GROUP BY c.id ORDER BY c.name,c.id`,[session.tenantId,session.outletId,includeArchived]);
     return {categories:result.rows.map(row=>({id:row.id,name:row.name,active:row.active,version:Number(row.version),mergedInto:row.merged_into,productCount:row.product_count,activeProductCount:row.active_product_count}))};
+  });
+}
+
+/** Catalog evidence belongs to the current outlet and catalog management authority. */
+export async function listCatalogHistory(session: ApiSession, query: HistoryQuery = {}) {
+  manage(session);
+  return inReadSnapshot(async client => {
+    const result = await readHistoryPage(client, session, 'catalog.history', query, `SELECT e.id,e.created_at sort_at,e.created_at,e.event_type,e.command_id,
+      u.full_name actor_name,p.name item_name,p.sku,e.payload,
+      concat_ws(' ',p.name,p.sku,u.full_name,e.event_type,e.payload->>'reason',e.payload->>'name',e.payload->>'beforeName') search_text
+      FROM system.audit_events e
+      LEFT JOIN identity.users u ON u.id=e.actor_id
+      LEFT JOIN catalog.products p ON p.tenant_id=e.tenant_id AND p.outlet_id=e.outlet_id AND p.id::text=e.payload->>'productId'
+      WHERE e.tenant_id=$1 AND e.outlet_id=$2 AND e.event_type IN (
+        'catalog.product.create','catalog.product.update','catalog.product.set_active','catalog.product.change_kind',
+        'catalog.category.create','catalog.category.created','catalog.category.update','catalog.category.set_active','catalog.category.merge','catalog.import.apply'
+      )`, [session.tenantId, session.outletId]);
+    return { page: result.page, events: result.rows.map(row => ({
+      id: row.id, timestamp: row.created_at, action: row.event_type, commandId: row.command_id,
+      actorName: row.actor_name, itemName: row.item_name, sku: row.sku,
+      details: row.payload,
+    })) };
   });
 }

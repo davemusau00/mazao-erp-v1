@@ -6,7 +6,7 @@ import { pool, inTransaction } from './db.js';
 import type { ApiSession, CommandEnvelope } from './contracts.js';
 import { DomainError } from './contracts.js';
 import { parseCommandEnvelope, parseLoginInput, parseContextSwitchInput, validateRequestIdentifiers } from './publicInputs.js';
-import { listCatalogCategories, readIncludeArchived } from './catalogMaintenance.js';
+import { listCatalogCategories, listCatalogHistory, readIncludeArchived } from './catalogMaintenance.js';
 import { isStockTracked, requireCatalogCapability } from './itemKinds.js';
 import { executeCommand, hashCommand } from './commands.js';
 import { hashToken, randomToken, safeEqual, verifyPassword } from './security.js';
@@ -351,6 +351,7 @@ export function buildApp(options: Pick<FastifyServerOptions, 'logger'> = {}) {
     return { items:result.rows.map(r=>{const stockTracked=isStockTracked(r.item_kind),canReadStock=stockTracked&&operator.capabilities.includes('inventory');return {id:r.id,sku:r.sku,name:r.name,unit:r.base_unit,currency:r.currency,itemKind:r.item_kind,stockTracked,sellingPriceMinor:Number(r.selling_price_minor),category:r.category,categoryId:r.category_id,active:r.active,barcode:r.barcode,reorderLevel:r.reorder_level,productVersion:Number(r.product_version),balanceVersion:r.version===null?null:Number(r.version),...(canReadCost?{costPriceMinor:Number(r.cost_price_minor),inventoryValueMinor:canReadStock&&r.inventory_value_minor!==null?String(r.inventory_value_minor):null}:{}),taxRateBps:r.tax_rate_bps,quantity:canReadStock&&r.quantity!==null?String(r.quantity):null,version:canReadStock&&r.version!==null?Number(r.version):null};}) };
   });
   app.get('/api/v1/catalog/categories',async request=>listCatalogCategories(request.operator!,request.query as Record<string,unknown>));
+  app.get<{Querystring:HistoryQuery}>('/api/v1/catalog/history', async request => listCatalogHistory(request.operator!, request.query));
   app.get<{Querystring:HistoryQuery}>('/api/v1/inventory/movements',async request=>listInventoryMovements(request.operator!,request.query));
   app.get<{Querystring:{from?:string;to?:string;status?:string;productId?:string;operatorId?:string;outletId?:string;reasonCode?:string;limit?:string;after?:string}}>(
     '/api/v1/inventory/shortfalls', async request => {requireEnabledCapability(request.operator!,'inventory');return getStockShortfalls(request.operator!, request.query);});

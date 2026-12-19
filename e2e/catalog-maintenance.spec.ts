@@ -64,6 +64,7 @@ async function fixture(page: Page, permissions = ['catalog.manage', 'inventory.r
     if (path === '/auth/me') return route.fulfill({ json: { user: { id: userId, name: 'Catalog operator', email: 'catalog@example.invalid', role: 'manager', permissions }, tenant: { id: tenantId, name: 'Catalog business', currency: 'KES', timeZone: 'Africa/Nairobi', capabilities: ['inventory', 'commerce'] }, outlet: { id: '00000000-0000-4000-8000-000000000304', name: 'Catalog outlet', timeZone: 'Africa/Nairobi' }, deviceId, csrfToken: 'catalog-csrf' } });
     if (path === '/catalog/items') { reads.push(url.pathname + url.search); return route.fulfill({ json: { items: items.filter(row => row.active || url.searchParams.get('includeArchived') === 'true') } }); }
     if (path === '/catalog/categories') return route.fulfill({ json: { categories: categories.filter(row => row.active || url.searchParams.get('includeArchived') === 'true') } });
+    if (path === '/catalog/history') return route.fulfill({ json: { events: [{ id: 'history-1', timestamp: '2026-12-19T08:00:00.000Z', action: 'catalog.product.update', commandId: null, actorName: 'Catalog operator', itemName: 'Original item', sku: 'ORIGINAL-1', details: { reason: 'Reviewed price change', before: { selling_price_minor: '10000' }, after: { sellingPriceMinor: 12500 } } }], page: { totalCount: 1, hasMore: false, nextCursor: null, limit: 50, asOf: '2026-12-19T08:01:00.000Z' } } });
     if (path === '/inventory/movements') return route.fulfill({ json: { movements: [] } });
     if (path.startsWith('/commands/')) {
       const id = path.split('/').at(-1)!;
@@ -93,6 +94,34 @@ async function openMaintenance(page: Page) {
   await expect(page.getByRole('heading', { name: 'Manage items and categories' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Edit Original item', exact: true })).toBeEnabled();
 }
+
+test('catalog filters, current cost and reviewed price template use the loaded outlet records', async ({ page }) => {
+  await fixture(page);
+  await openMaintenance(page);
+  const original = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Original item', exact: true }) });
+  await expect(original.getByText('Reference cost', { exact: true })).toBeVisible();
+  await expect(original.getByText('Reorder level', { exact: true })).toBeVisible();
+  await page.getByLabel('Filter by stock').selectOption('empty');
+  await expect(page.getByRole('heading', { name: 'Original item', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Empty item', exact: true })).toBeVisible();
+  await page.getByLabel('Filter by stock').selectOption('all');
+  await page.getByLabel('Filter by category').selectOption(foodId);
+  await expect(original).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Empty item', exact: true })).toHaveCount(0);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Price update template' }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe('mazao-price-update-template.csv');
+  const stream = await file.createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+  const text = Buffer.concat(chunks).toString('utf8');
+  expect(text).toContain('ORIGINAL-1,Original item,KES,125.00,\r\n');
+  expect(text).not.toContain('EMPTY-1');
+  await page.getByRole('button', { name: 'Change history', exact: true }).click();
+  await expect(page.getByText('Reviewed price change', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Catalog change history' })).toBeVisible();
+});
 
 for (const viewport of [{ width: 1024, height: 600 }, { width: 390, height: 844 }]) {
   test(`item metadata uses the product version and keeps confirmation reachable at ${viewport.width}px`, async ({ page }) => {

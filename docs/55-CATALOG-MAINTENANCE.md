@@ -442,3 +442,11 @@ hardware, performance acceptance or API rollback to the preceding schema
 contract is claimed. The subsequent S01-02 implementation and its separate
 acceptance are recorded in [item kinds and service sales](56-ITEM-KINDS-SERVICE-SALES.md).
 S01-03–07 and the wider CODEBASE-TRUTH roadmap remain open.
+
+## Catalog management workspace follow-up
+
+The Items and services workspace now displays selling price, reference cost, tax, price less reference cost, barcode, reorder level, stock status and carrying value alongside each item. Category, item type and stock-level filters and name/SKU/price sorting operate on the authorized outlet catalog returned by the server. The displayed count and CSV export reflect the selected filters and archived-items toggle.
+
+The price-update CSV template includes existing active SKUs and current selling prices with a blank proposed selling-price column. Remove unchanged rows, enter reviewed prices and use the existing CSV upsert validation/apply flow. The template does not include opening stock columns, and downloading it never applies a price or stock change.
+
+Catalog change history reads existing immutable catalog audit evidence using outlet and tenant scope, `catalog.manage`, the shared search and cursor pagination, and recorded actor and direct metadata before/after values. Import history retains its existing batch review and source detail; the catalog history includes the applied batch summary. No database migration is required. Stock and reference-cost changes retain their existing command and accounting guards.
